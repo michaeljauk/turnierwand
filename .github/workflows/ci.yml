@@ -53,7 +53,8 @@ jobs:
   # Warn mode: renders the TV page in the runner's Google Chrome at four screen sizes. A failure shows in the
   # PR checks but does not block the merge. It is not part of the required `check`.
   tv-layout:
-    runs-on: ubuntu-latest
+    # Pinned: the Chrome this job relies on is listed for the ubuntu-24.04 image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     continue-on-error: true
     steps:
