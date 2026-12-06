@@ -39,12 +39,12 @@ const limitsAt = (viewport: { width: number; height: number }): Limits => {
   };
 };
 
-let browser: Browser;
+let browser: Browser | undefined;
 beforeAll(async () => {
   browser = await launchChrome();
 });
 afterAll(async () => {
-  await browser.close();
+  await browser?.close();
 });
 
 /** Opens the TV page with a clock that only the test moves, and waits for the first layout. */
@@ -53,6 +53,7 @@ async function openTv(
   viewport: { width: number; height: number },
   reducedMotion: "reduce" | "no-preference" = "no-preference",
 ): Promise<Page> {
+  if (!browser) throw new Error("The browser did not start.");
   const context = await browser.newContext({ viewport, reducedMotion });
   const page = await context.newPage();
   await page.clock.install();

@@ -1,3 +1,7 @@
 # CI runs the full suite as the merge gate. Before a push, run only the tests that the changes since origin/main
 # reach, with a worker cap, so a push does not load the machine with the whole suite.
+git rev-parse --verify --quiet origin/main >/dev/null || {
+  echo "pre-push: origin/main is missing, run git fetch origin main" >&2
+  exit 1
+}
 pnpm exec vitest run --changed origin/main --passWithNoTests --maxWorkers=2

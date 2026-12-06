@@ -31,6 +31,13 @@ export default defineConfig(async () => {
     ],
     define: { __BUILD_COMMIT__: BUILD_COMMIT, __ASSET_VERSION__: ASSET_VERSION },
     test: {
+      // `--changed` follows the module graph. The migrations and the wrangler config are read at startup
+      // and are not in it, so a change to either must rerun every test.
+      forceRerunTriggers: [
+        ...configDefaults.forceRerunTriggers,
+        "**/migrations/**",
+        "**/wrangler.jsonc",
+      ],
       setupFiles: ["./test/apply-migrations.ts"],
       testTimeout: TEST_TIMEOUT,
       // Property tests have their own config and CI job (`pnpm test:property`).
