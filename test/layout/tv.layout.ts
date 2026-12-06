@@ -1,8 +1,9 @@
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MIN_TICKER_NAME_CHARS, PANEL_MS, TICKER_WRAP_FROM } from "../../public/js/tv-panels.js";
 import { FIXTURES, liveMatches, tvSnapshot, type PlanSpec } from "./fixtures";
 import { inspectScreen, type Inspection, type Limits } from "./inspect-screen";
+import { launchChrome } from "./launch-chrome";
 import { startTvSite, TV_PATH } from "./tv-site";
 
 // Renders the TV page with the real style sheets and scripts in headless Chrome and checks what a
@@ -40,7 +41,7 @@ const limitsAt = (viewport: { width: number; height: number }): Limits => {
 
 let browser: Browser;
 beforeAll(async () => {
-  browser = await chromium.launch({ executablePath: process.env.TV_LAYOUT_CHROME || undefined });
+  browser = await launchChrome();
 });
 afterAll(async () => {
   await browser.close();
