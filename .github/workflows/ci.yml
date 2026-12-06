@@ -50,10 +50,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:property
 
-  # Warn mode: renders the TV page in headless Chrome at four screen sizes. A failure shows in the
+  # Warn mode: renders the TV page in the runner's Google Chrome at four screen sizes. A failure shows in the
   # PR checks but does not block the merge. It is not part of the required `check`.
   tv-layout:
-    runs-on: ubuntu-latest
+    # Pinned: the Chrome this job relies on is listed for the ubuntu-24.04 image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     continue-on-error: true
     steps:
@@ -66,9 +67,6 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - run: pnpm exec playwright-core install --with-deps chromium
+      # The runner image ships Google Chrome; the test fails if it is missing or older than its minimum.
+      - run: google-chrome --version
       - run: pnpm test:layout
