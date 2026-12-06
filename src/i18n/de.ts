@@ -24,11 +24,11 @@ export const de: Messages = {
         overdueClear: "{match} läuft seit {minutes} Min. Schluss vergessen?",
       },
       detail: {
-        goToFinish: "Zum Schluss",
+        goToFinish: "Zum Spielende",
         decisionShootout: "{group}: Gleichstand, eine Entscheidung ist nötig",
       },
       criteria: {
-        goalDifference: "Punktdifferenz",
+        goalDifference: "Differenz (erzielt)",
         goalsFor: "Erzielte Punkte",
         penalties: "Entscheidung im Spiel",
         shootout: "Entscheidung nach der Gruppe",
@@ -67,8 +67,9 @@ export const de: Messages = {
       },
       plan: {
         results: "Beendet",
-        goals: "Punkte",
-        afterPenalties: "{home}:{away} n. E.",
+        goals: "Erzielt",
+        decidedBy: "Kriterium: {criterion}",
+        afterPenalties: "{home}:{away} n. Entsch.",
       },
       helper: {
         title: "Punkte eintragen",
@@ -84,7 +85,7 @@ export const de: Messages = {
         finish: "Schluss",
         finishBlocked: "Unentschieden: trage vor dem Schluss die Entscheidung ein.",
         finishConfirm: "Schluss für Spiel {n} beim Stand {score}?",
-        finishQueued: "Schluss ist eingetragen und wird gesendet.",
+        finishQueued: "Der Schluss ist eingetragen und wird gesendet.",
         finishNotSent: "Schluss nicht gesendet: {message}",
         entryStart: "Spiel {n}: Start",
         entryPenalties: "Spiel {n}: Entscheidung {home}:{away}",
@@ -97,7 +98,8 @@ export const de: Messages = {
         toastGoalFor: "Punkt für {team} eingetragen.",
         toastGoalOff: "Punkt bei {team} abgezogen.",
         undoLastWaits: "Erst wenn der Schluss gespeichert ist.",
-        penaltiesHint: "Unentschieden: Zähle die Entscheidung mit +1, dann tippe auf Schluss.",
+        penaltiesHint:
+          "Unentschieden: Zähle die Punkte der Entscheidung mit +1, dann tippe auf Schluss.",
         penaltiesLevel:
           "Bei der Entscheidung braucht es einen Sieger. Zähle weiter, bis eine Seite vorne liegt.",
       },

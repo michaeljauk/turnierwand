@@ -25,8 +25,10 @@ const catalog = uiData.ui ?? {};
 export let t = catalog;
 
 /**
- * Switches `t` to the match words of a tournament. A page calls it with the playing-area word of
- * its snapshot before it draws from that snapshot.
+ * Switches `t` to the match words of a tournament. Every page entry must call it with the
+ * playing-area word of its snapshot before it draws from that snapshot, on each snapshot it draws:
+ * a page that skips it reads football. A page shows one tournament and a language switch reloads
+ * the page, so one module-wide `t` is enough and no view needs the texts as an argument.
  *
  * @param {unknown} noun what the tournament calls a playing area (`fieldNounOf`)
  */

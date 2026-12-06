@@ -176,7 +176,7 @@ describe("match words", () => {
 
   /** The words of a football match that a table or a court tournament must not read. */
   const FOOTBALL_WORDS = {
-    de: /\b(?:Tor|Tore|Toren)\b|Tordifferenz|Anpfiff|Abpfiff|abgepfiffen|Neunmeter|schießen|Anstoß|Elfmeter/,
+    de: /\b(?:Tor|Tore|Toren)\b|Tordifferenz|Anpfiff|Abpfiff|abgepfiffen|Neunmeter|schießen|Anstoß|Elfmeter|n\. E\.|i\. E\.|n\. V\./,
     en: /\b(?:goals?|kick[- ]?off|(?:final )?whistle|penalt(?:y|ies)|shoot-?out|full time)\b/i,
   } as const;
 
@@ -192,6 +192,10 @@ describe("match words", () => {
     expect(FOOTBALL_WORDS.de.test("Tor für {team}")).toBe(true);
     expect(FOOTBALL_WORDS.de.test("Zum Abpfiff")).toBe(true);
     expect(FOOTBALL_WORDS.de.test("Entscheidungsschießen")).toBe(true);
+    for (const short of ["{home}:{away} n. E.", "{home}:{away} i. E.", "{home}:{away} n. V."]) {
+      expect(FOOTBALL_WORDS.de.test(short), short).toBe(true);
+    }
+    expect(FOOTBALL_WORDS.de.test("{home}:{away} n. Entsch.")).toBe(false);
     expect(FOOTBALL_WORDS.en.test("Goal for {team}")).toBe(true);
     expect(FOOTBALL_WORDS.en.test("Kick off")).toBe(true);
     expect(FOOTBALL_WORDS.de.test("Organisatoren-Gruppe")).toBe(false);

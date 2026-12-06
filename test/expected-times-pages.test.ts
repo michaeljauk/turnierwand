@@ -355,6 +355,9 @@ describe("helper page of a late tournament", () => {
   });
 });
 
+/** A module of the page code without a `.d.ts`: a typed import would type-check the whole page. */
+const pageModule = (name: string) => import(`../public/js/${name}.js`);
+
 describe("organiser overview of a late tournament", () => {
   /** The overview of the tournament day, drawn for the device's clock at `time`. */
   async function overview(matches: Match[], time: string, fieldNoun = "field") {
@@ -366,7 +369,10 @@ describe("organiser overview of a late tournament", () => {
     vi.stubGlobal("location", { pathname: "/admin/t/example-cup", search: "" });
     const { renderOverview } = await import("../public/js/detail/overview.js");
     const { timingOf } = await import("../public/js/forecast.js");
+    const { useMatchWords } = await pageModule("core");
     const base = snapshotOf(matches, { fieldNoun });
+    // The organiser page sets the words of its snapshot before it draws the overview.
+    useMatchWords(fieldNoun);
     const snap = {
       ...base,
       visibility: "public",
@@ -423,7 +429,7 @@ describe("organiser overview of a late tournament", () => {
   it("names the table with four tables and asks only for the late one", async () => {
     const { root } = await overview(fourTables(), "09:40", "table");
     expect(texts(root, "next-problem")).toEqual([
-      "Spiel 3 auf Tisch 3 läuft seit 25 Min. Abpfiff vergessen?",
+      "Spiel 3 auf Tisch 3 läuft seit 25 Min. Schluss vergessen?",
     ]);
   });
 

@@ -168,7 +168,19 @@ describe("catalog with the match texts of a word", () => {
       "Schluss",
     ]);
     expect(texts.helper.penalties).toBe("Entscheidung");
-    expect(texts.plan.goals).toBe("Punkte");
+    expect(texts.plan.goals).toBe("Erzielt");
+  });
+
+  it("keeps a text that is no match text in the neutral catalog, also deep in a tree", () => {
+    for (const locale of ["de", "en"] as const) {
+      const ui = messagesFor(locale).ui;
+      const neutral = matchTexts(ui, "table");
+      // A sentence next to the six match sentences of the audit log, and one of the same tree.
+      expect(neutral.audit.sentences.create).toBe(ui.audit.sentences.create);
+      expect(neutral.audit.sentences.goal).toBe(ui.neutralMatch.audit.sentences.goal);
+      expect(neutral.audit.sentences.goal).not.toBe(ui.audit.sentences.goal);
+      expect(neutral.audit.line).toBe(ui.audit.line);
+    }
   });
 
   it("is a catalog without neutral texts for a stub that has none", () => {

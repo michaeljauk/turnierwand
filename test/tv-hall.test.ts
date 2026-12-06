@@ -331,6 +331,18 @@ describe("hall of a tournament with four tables", () => {
     expect(hall.ticker().map((item) => item.split(" ")[0])).toEqual(["T1", "T2", "T3", "T4"]);
   });
 
+  it("draws again when a live snapshot changes only the word for a playing area", async () => {
+    const hall = await openHall({ sideBySideFits: false });
+    const fields = { ...snapshot({ fields: 4, goals: 1 }), version: 1 };
+    hall.hall.render(fields, { skipIfUnchanged: true });
+    expect(headings(hall)).toEqual(["Feld 1", "Feld 2", "Feld 3", "Feld 4"]);
+    hall.hall.render(
+      { ...fields, version: 2, tournament: { ...fields.tournament, fieldNoun: "table" } },
+      { skipIfUnchanged: true },
+    );
+    expect(headings(hall)).toEqual(["Tisch 1", "Tisch 2", "Tisch 3", "Tisch 4"]);
+  });
+
   it("names no table with one table", async () => {
     const hall = await openHall({ sideBySideFits: false });
     hall.hall.render(tables({ fields: 1, live: 1, goals: 1 }));

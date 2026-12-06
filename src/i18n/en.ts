@@ -51,14 +51,14 @@ export const en = {
      */
     neutralMatch: {
       common: {
-        overdueClear: "{match} has been running for {minutes} min. Forgot the end?",
+        overdueClear: "{match} has been running for {minutes} min. Forgot to finish?",
       },
       detail: {
-        goToFinish: "Go to the end",
+        goToFinish: "Go to finish",
         decisionShootout: "{group}: a tie, a decider is needed",
       },
       criteria: {
-        goalDifference: "Point difference",
+        goalDifference: "Difference (scored)",
         goalsFor: "Points scored",
         penalties: "Decider in the match",
         shootout: "Decider after the group",
@@ -92,7 +92,8 @@ export const en = {
       },
       plan: {
         results: "Ended",
-        goals: "Points",
+        goals: "Scored",
+        decidedBy: "Criterion: {criterion}",
         afterPenalties: "{home}:{away} after the decider",
       },
       helper: {
@@ -108,7 +109,7 @@ export const en = {
         finish: "End",
         finishBlocked: "Level: enter the decider before the end.",
         finishConfirm: "End match {n} at {score}?",
-        finishQueued: "The end is entered and is being sent.",
+        finishQueued: "Finish is entered and is being sent.",
         finishNotSent: "End not sent: {message}",
         entryStart: "Match {n}: start",
         entryPenalties: "Match {n}: decider {home}:{away}",
@@ -120,7 +121,7 @@ export const en = {
         entryPenaltiesClearedShort: "Decider removed",
         toastGoalFor: "Point for {team} entered.",
         toastGoalOff: "Point taken off {team}.",
-        undoLastWaits: "Only once the end is saved.",
+        undoLastWaits: "Only once the finish is saved.",
         penaltiesHint: "Level: count the decider with +1, then tap End.",
         penaltiesLevel: "A decider needs a winner. Keep counting until one side leads.",
       },

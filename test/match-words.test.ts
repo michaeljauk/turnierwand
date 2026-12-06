@@ -40,7 +40,7 @@ const WORDS = {
     start: "Start",
     finish: "Schluss",
     results: "Beendet",
-    goals: "Punkte",
+    goals: "Erzielt",
   },
 } as const;
 
@@ -84,6 +84,10 @@ const publicSnapshot = async (slug: string, noun: string | undefined) => {
   // A room that predates the word sends none.
   if (!noun) delete snapshot.tournament.fieldNoun;
   return snapshot;
+};
+
+type SnapshotWithTables = {
+  groups: { table: { rows: object[] }; liveTable: { rows: object[] } | null }[];
 };
 
 /** The texts and the labels of a node and everything below it. */
@@ -161,11 +165,18 @@ describe.each(NOUNS)("a tournament with the word %s", (noun, vocabulary) => {
   });
 
   /** Draws a page of the tournament from its public snapshot. */
-  async function drawn(page: string, path: string, data: Record<string, unknown> = {}) {
+  async function drawn(
+    page: string,
+    path: string,
+    data: Record<string, unknown> = {},
+    edit: (snapshot: SnapshotWithTables) => void = () => {},
+  ) {
     const { slug } = await cup(noun);
+    const snapshot = await publicSnapshot(slug, noun);
+    edit(snapshot as unknown as SnapshotWithTables);
     const doc = new FakeDocument({
       ui: uiOf(),
-      data: { "turnierwand-snapshot": await publicSnapshot(slug, noun), ...data },
+      data: { "turnierwand-snapshot": snapshot, ...data },
     });
     const select = () => Object.assign(new FakeNode("select"), { value: "" });
     doc.slot("filters").elements = { group: select(), team: select() };
@@ -191,6 +202,8 @@ describe.each(NOUNS)("a tournament with the word %s", (noun, vocabulary) => {
   const expectGoalsHead = (columns: string[]) => {
     expect(columns).toContain(words.goals);
     expect(columns).not.toContain(WORDS[vocabulary === "football" ? "neutral" : "football"].goals);
+    // The match points keep their short form in both vocabularies.
+    expect(columns).toContain("Pkt");
   };
 
   it("names the goals in the head of the group tables of the public plan", async () => {
@@ -211,4 +224,44 @@ describe.each(NOUNS)("a tournament with the word %s", (noun, vocabulary) => {
     });
     expectGoalsHead(heads(page.slot("embed")));
   });
+
+  /** How a tie that a criterion decided reads in the table of the public plan and of the hall TV. */
+  const CRITERIA = {
+    football: {
+      goalsFor: "entschieden durch Erzielte Tore",
+      goalDifference: "entschieden durch Tordifferenz",
+      penalties: "entschieden durch Neunmeterschießen im Spiel",
+      shootout: "entschieden durch Neunmeterschießen nach der Gruppe",
+    },
+    neutral: {
+      goalsFor: "Kriterium: Erzielte Punkte",
+      goalDifference: "Kriterium: Differenz (erzielt)",
+      penalties: "Kriterium: Entscheidung im Spiel",
+      shootout: "Kriterium: Entscheidung nach der Gruppe",
+    },
+  } as const;
+
+  const tieCases = Object.keys(CRITERIA.football).flatMap((key) => [
+    [key, "public", ""],
+    [key, "tv", "/tv"],
+  ]);
+
+  it.each(tieCases)(
+    "names the criterion %s of a tie in its words on the %s page",
+    async (key, page, path) => {
+      const decidedBy = (snapshot: SnapshotWithTables) => {
+        for (const group of snapshot.groups) {
+          for (const row of [...group.table.rows, ...(group.liveTable?.rows ?? [])]) {
+            Object.assign(row, { decidedBy: key });
+          }
+        }
+      };
+      const doc = await drawn(page as string, path as string, {}, decidedBy);
+      const hints = doc
+        .slot("tables")
+        .find((n) => n.classList.contains("row-hint"))
+        .map((n) => n.text());
+      expect(hints).toContain(CRITERIA[vocabulary][key as keyof typeof CRITERIA.football]);
+    },
+  );
 });
