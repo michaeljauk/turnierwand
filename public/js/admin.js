@@ -27,6 +27,7 @@ import {
 import { activityLine } from "./activity.js";
 import { createReload, takeNewerSnapshot } from "./adopt-answer.js";
 import { createSender } from "./command-sender.js";
+import { finishCommands } from "./finish-score.js";
 import { issueItems } from "./error-text.js";
 import { onEveryMinute, timingOf } from "./forecast.js";
 import { helperLinkUrl, isLinkActive } from "./helper-view.js";
@@ -1516,17 +1517,36 @@ const offersPenalties = (m) =>
   penaltiesAllowed(m, snap.state.settings.tiebreakOrder);
 
 /**
- * Sends the command of a results row and draws its result. The organiser may have left the step
- * while the command was on its way: then the page redraws as for a change from outside, which
- * leaves a form step alone. "Gespeichert." comes last and only if no notice about a dropped
+ * Sends the commands of a results row one after the other, each after the room answered the one
+ * before, and draws the result. The first refused command stops the row. The organiser may have
+ * left the step while a command was on its way: then the page redraws as for a change from
+ * outside, which leaves a form step alone. "Gespeichert." comes last and only if no notice about a dropped
  * entry came up meanwhile, because that notice tells the organiser more.
  */
-async function sendFromRow(command) {
+async function sendFromRow(...commands) {
   const droppedBefore = droppedNotices;
-  if (!(await send(command, { quiet: true }))) return;
+  for (const [sent, command] of commands.entries()) {
+    if (await send(command, { quiet: true })) continue;
+    // An earlier command of the row was saved: the row shows that, not the entry before it.
+    if (sent > 0 && step === "results") redrawKeepingInput();
+    return;
+  }
   if (step === "results") redrawKeepingInput();
   else showLiveChange();
   if (droppedNotices === droppedBefore) notice(t.common.saved, "ok");
+}
+
+/**
+ * Abpfiff of a results row. A score typed and not yet saved is saved first, and the match ends
+ * only after the room took it. An entry that is no score sends nothing and says so.
+ */
+async function finishFromRow(match, readTyped) {
+  const plan = finishCommands({ matchId: match.id, saved: match.score, typed: readTyped() });
+  if (!plan.valid) {
+    notice(fmt(t.helper.finishNotSent, { message: t.results.scoreInvalid }));
+    return;
+  }
+  await sendFromRow(...plan.commands);
 }
 
 function renderResults() {
@@ -1537,10 +1557,15 @@ function renderResults() {
       "data-key": resultKey(m),
     });
     const ready = m.home.kind === "team" && m.away.kind === "team";
-    const read = (key) => ({
-      home: Number(row.querySelector(`[name="${key}-home"]`).value),
-      away: Number(row.querySelector(`[name="${key}-away"]`).value),
+    const typedText = (key) => ({
+      home: row.querySelector(`[name="${key}-home"]`).value,
+      away: row.querySelector(`[name="${key}-away"]`).value,
     });
+    const read = (key) => {
+      const { home, away } = typedText(key);
+      return { home: Number(home), away: Number(away) };
+    };
+    const readTyped = () => typedText("s");
     const actions = [];
     if (m.status === "scheduled") {
       actions.push(
@@ -1579,7 +1604,7 @@ function renderResults() {
           button(
             t.helper.finish,
             async () => {
-              await sendFromRow({ type: "finishMatch", matchId: m.id });
+              await finishFromRow(m, readTyped);
             },
             "button small",
             { disabled: m.needsPenalties },

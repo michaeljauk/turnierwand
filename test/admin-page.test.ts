@@ -4,6 +4,9 @@ import { issueItems } from "../public/js/error-text.js";
 import { logoValidity, revealInvalid } from "../public/js/settings-form.js";
 import { timingChanged } from "../public/js/groups-plan.js";
 import { messagesFor, uiCatalogJson } from "../src/i18n";
+import { resultCommandSchema } from "../src/room/commands";
+import { OPEN_STEP_EVENT } from "../public/js/detail/structure.js";
+import { needsWinner } from "../public/js/match-rules.js";
 import { FakeDocument, FakeNode } from "./helpers/fake-dom";
 
 /**
@@ -12,8 +15,14 @@ import { FakeDocument, FakeNode } from "./helpers/fake-dom";
  * and fires their events.
  */
 
-const live = vi.hoisted(() => ({}));
-vi.mock("../public/js/live.js", () => ({ connectLive: () => live }));
+/** The live connection of the page: a test hands it a state that another device made. */
+const live = vi.hoisted(() => ({}) as { onSnapshot?: (snapshot: unknown) => void });
+vi.mock("../public/js/live.js", () => ({
+  connectLive: (options: { onSnapshot: (snapshot: unknown) => void }) => {
+    live.onSnapshot = options.onSnapshot;
+    return live;
+  },
+}));
 
 const SLUG = "cup";
 const team = (n: number) => ({ id: `t${n}`, name: `FC Team ${n}` });
@@ -91,40 +100,94 @@ class FakeFormData {
 }
 
 type Sent = Record<string, unknown> & { type: string };
+type Score = { home: number; away: number };
+
+/** Result commands without a version, as the room takes them: a goal is a delta, not a state. */
+const UNVERSIONED: ReadonlySet<string> = new Set(
+  resultCommandSchema.options
+    .filter((option) => !("expectedVersion" in option.shape))
+    .map((option) => option.shape.type.value),
+);
 
 /**
- * A room that keeps what the page saves: stages and groups, one version per stored command. A
- * command with a stale version is refused as a conflict, and a command type can be set to be
- * refused once.
+ * A room that keeps what the page saves: stages, groups and results, one version per stored
+ * command. A command with a version is refused as a conflict when the version is stale, and a
+ * command type can be set to be refused once. A level knockout match needs a shoot-out before it
+ * ends, as in the room. `meanwhile` runs while a command of the page is on its way, before the
+ * room takes it: what another device or the organiser does in that moment.
  */
 class StoredRoom {
   version = 10;
   stages: object[];
   groups: object[];
+  matches: Record<string, unknown>[];
   readonly refuseOnce = new Map<string, string>();
+  meanwhile: ((command: Sent) => void) | null = null;
 
   constructor(private readonly options: Options) {
     this.stages = options.stages ?? [];
     this.groups = options.groups ?? [];
+    this.matches = (options.matches ?? []) as Record<string, unknown>[];
   }
 
   snapshot() {
-    return snapshotOf({ ...this.options, stages: this.stages, groups: this.groups }, this.version);
+    return snapshotOf(
+      { ...this.options, stages: this.stages, groups: this.groups, matches: this.matches },
+      this.version,
+    );
   }
 
-  apply(command: Sent & { expectedVersion: number }) {
-    if (command.expectedVersion !== this.version) {
+  apply(command: Sent & { expectedVersion?: number }) {
+    if (!UNVERSIONED.has(command.type) && command.expectedVersion !== this.version) {
       return { status: 409, body: { ok: false, code: "versionConflict", version: this.version } };
     }
-    const code = this.refuseOnce.get(command.type);
+    const code = this.refuseOnce.get(command.type) ?? this.refusal(command);
     if (code) {
       this.refuseOnce.delete(command.type);
-      return { status: 422, body: { ok: false, code } };
+      return { status: code === "needsPenalties" ? 409 : 422, body: { ok: false, code } };
     }
     if (command.type === "setStages") this.stages = command.stages as object[];
     if (command.type === "setGroups") this.groups = command.groups as object[];
+    if (command.type === "setScore") this.change(command.matchId, { score: command.score });
+    if (command.type === "goal") {
+      const { score } = this.match(command.matchId);
+      const side = command.side as keyof Score;
+      this.change(command.matchId, { score: { ...score, [side]: score[side] + 1 } });
+    }
+    if (command.type === "finishMatch") this.change(command.matchId, { status: "final" });
     this.version += 1;
     return { status: 200, body: { ok: true, version: this.version } };
+  }
+
+  /** A goal that a helper enters on another device. */
+  helperGoal(matchId: string, side: keyof Score) {
+    this.apply({ type: "goal", matchId, side, delta: 1 });
+  }
+
+  private match(matchId: unknown) {
+    return this.matches.find((m) => m.id === matchId) as { score: Score; needsPenalties: boolean };
+  }
+
+  private refusal(command: Sent) {
+    return command.type === "finishMatch" && this.match(command.matchId).needsPenalties
+      ? "needsPenalties"
+      : undefined;
+  }
+
+  private change(matchId: unknown, patch: object) {
+    this.matches = this.matches.map((m) => {
+      if (m.id !== matchId) return m;
+      const next = { ...m, ...patch } as Record<string, unknown> & {
+        groupId: string | null;
+        score: Score | null;
+        penalties: Score | null;
+      };
+      const level =
+        next.score !== null &&
+        next.score.home === next.score.away &&
+        (next.penalties === null || next.penalties.home === next.penalties.away);
+      return { ...next, needsPenalties: needsWinner(next) && next.status !== "scheduled" && level };
+    });
   }
 }
 
@@ -139,6 +202,7 @@ async function openAdmin(options: Options, room = new StoredRoom(options)) {
     if (path.split("?")[0]?.endsWith("/commands")) {
       const command = JSON.parse(init.body ?? "{}") as Sent & { expectedVersion: number };
       sent.push(command);
+      room.meanwhile?.(command);
       const answer = room.apply(command);
       // As the server does: the admin snapshot after the command, only when the page asks for it.
       const adminSnapshot = path.includes("include=adminSnapshot")
@@ -173,6 +237,12 @@ async function openAdmin(options: Options, room = new StoredRoom(options)) {
     button: (text: string) => step.find((n) => n.tag === "button" && n.text() === text)[0],
     control: (name: string) => step.find((n) => n.attrs.name === name),
     text: () => step.text(),
+    notice: () => page.slot("notice").text(),
+    /** The organiser opens another step, as through the command palette. */
+    openStep: (next: string) =>
+      page.dispatchEvent({ type: OPEN_STEP_EVENT, detail: { step: next } } as { type: string }),
+    /** The page gets a state from the live connection. */
+    liveUpdate: () => live.onSnapshot?.(room.snapshot()),
   };
 }
 
@@ -971,5 +1041,188 @@ describe("match words of the organiser pages", () => {
       const sentences = page.step.find((n) => n.tag === "li" && n.attrs.class === "warning");
       expect(sentences.map((n) => n.text()).join(" ")).toContain(words.issue);
     });
+  });
+});
+
+describe("Abpfiff of a results row with a typed score", () => {
+  const GROUP = { id: "A", stageId: "groups", name: "Gruppe A", entrants: [] };
+  /** A live group match: a level score may end it. */
+  const live = (number = 1, score = { home: 1, away: 1 }) => ({
+    id: `m${number}`,
+    number,
+    stageId: "groups",
+    groupId: "A",
+    round: 1,
+    field: 1,
+    scheduledAt: "2027-01-09T09:00",
+    status: "live",
+    startedAt: "2027-01-09T09:00",
+    finishedAt: null,
+    expectedAt: null,
+    expectedNotBefore: false,
+    home: { kind: "team", teamId: `t${2 * number - 1}` },
+    away: { kind: "team", teamId: `t${2 * number}` },
+    score,
+    penalties: null,
+    needsPenalties: false,
+    decides: null,
+  });
+  /** A live knockout match: outside every group, so a level score needs a shoot-out. */
+  const knockout = (score: Score) => ({
+    ...live(1, score),
+    groupId: null,
+    needsPenalties: score.home === score.away,
+  });
+  const openResults = (...matches: object[]) =>
+    openAdmin({
+      step: "results",
+      teams: 4,
+      groups: [GROUP],
+      matches: matches.length > 0 ? matches : [live()],
+    });
+  type Page = Awaited<ReturnType<typeof openAdmin>>;
+  const rowOf = (page: Page, id: string) =>
+    page.step.find((n) => n.tag === "tr" && n.attrs["data-match"] === id)[0]!;
+  const inputOf = (page: Page, name: string, id = "m1") =>
+    rowOf(page, id).find((n) => n.attrs.name === name)[0]!;
+  const type = (page: Page, home: string, away: string, id = "m1") => {
+    inputOf(page, "s-home", id).value = home;
+    inputOf(page, "s-away", id).value = away;
+  };
+  const shown = (page: Page) => [inputOf(page, "s-home").value, inputOf(page, "s-away").value];
+  const kinds = (page: Page) => page.sent.map((c) => c.type);
+  const RESET = "Spiel {n} wurde geändert. Deine Eingabe dort wurde zurückgesetzt.";
+
+  it("saves the typed score and then ends the match with it", async () => {
+    const page = await openResults();
+    type(page, "2", "1");
+    await page.button("Abpfiff")?.fire("click");
+    expect(page.sent.map((c) => [c.type, c.score])).toEqual([
+      ["setScore", { home: 2, away: 1 }],
+      ["finishMatch", undefined],
+    ]);
+    expect(page.room.matches[0]).toMatchObject({ status: "final", score: { home: 2, away: 1 } });
+  });
+
+  it("only ends the match when the typed score is the saved one", async () => {
+    const page = await openResults();
+    await page.button("Abpfiff")?.fire("click");
+    expect(kinds(page)).toEqual(["finishMatch"]);
+  });
+
+  it.each([
+    ["an emptied field", "", "1"],
+    ["a negative number", "-1", "1"],
+    ["a number above 99", "100", "1"],
+    ["a fraction", "1.5", "1"],
+  ])("sends nothing for %s, keeps the match live and says why", async (_name, home, away) => {
+    const page = await openResults();
+    type(page, home, away);
+    await page.button("Abpfiff")?.fire("click");
+    expect(page.sent).toEqual([]);
+    expect(page.room.matches[0]).toMatchObject({ status: "live" });
+    expect(page.notice()).toBe(
+      "Abpfiff nicht gesendet: Das Ergebnis braucht zwei ganze Zahlen von 0 bis 99.",
+    );
+    expect(page.control("s-home")[0]!.value).toBe(home);
+  });
+
+  it("sends no Abpfiff when the room refuses the score, and keeps the typed score", async () => {
+    const page = await openResults();
+    page.room.refuseOnce.set("setScore", "matchFinal");
+    type(page, "2", "1");
+    await page.button("Abpfiff")?.fire("click");
+    expect(kinds(page)).toEqual(["setScore"]);
+    expect(page.room.matches[0]).toMatchObject({ status: "live", score: { home: 1, away: 1 } });
+    expect(page.notice()).toContain("Das Spiel ist schon beendet");
+    expect(shown(page)).toEqual(["2", "1"]);
+  });
+
+  it("keeps Abpfiff off while the match needs a shoot-out", async () => {
+    const page = await openResults(knockout({ home: 1, away: 1 }));
+    expect(page.button("Abpfiff")?.attrs.disabled).toBeDefined();
+  });
+
+  it("shows one Gespeichert for the score and the Abpfiff together", async () => {
+    const page = await openResults();
+    type(page, "2", "1");
+    await page.button("Abpfiff")?.fire("click");
+    expect(page.notice()).toBe("Gespeichert.");
+    expect(page.step.find((n) => n.tag === "tr" && n.classList.contains("final"))).toHaveLength(1);
+  });
+
+  it("sends the Abpfiff with the version the score answer returned", async () => {
+    const page = await openResults();
+    type(page, "2", "1");
+    await page.button("Abpfiff")?.fire("click");
+    expect(page.sent.map((c) => c.expectedVersion)).toEqual([10, 11]);
+  });
+
+  it("saves a level score in a knockout match, keeps it live and turns Abpfiff off", async () => {
+    const page = await openResults(knockout({ home: 1, away: 0 }));
+    type(page, "2", "2");
+    await page.button("Abpfiff")?.fire("click");
+    expect(kinds(page)).toEqual(["setScore", "finishMatch"]);
+    expect(page.room.matches[0]).toMatchObject({ status: "live", score: { home: 2, away: 2 } });
+    expect(shown(page)).toEqual(["2", "2"]);
+    expect(page.button("Abpfiff")?.attrs.disabled).toBeDefined();
+    expect(page.notice()).toBe(
+      "Das Spiel steht unentschieden. Trage zuerst das Neunmeterschießen ein.",
+    );
+  });
+
+  it("ends the match with a helper's goal that came in while the organiser typed nothing", async () => {
+    const page = await openResults();
+    page.room.helperGoal("m1", "home");
+    page.liveUpdate();
+    expect(shown(page)).toEqual(["2", "1"]);
+    await page.button("Abpfiff")?.fire("click");
+    expect(kinds(page)).toEqual(["finishMatch"]);
+    expect(page.room.matches[0]).toMatchObject({ status: "final", score: { home: 2, away: 1 } });
+  });
+
+  it("drops a typed score when a helper's goal changes the match, and then ends it with the goal", async () => {
+    const page = await openResults();
+    type(page, "3", "1");
+    page.room.helperGoal("m1", "home");
+    page.liveUpdate();
+    expect(page.notice()).toBe(RESET.replace("{n}", "1"));
+    expect(shown(page)).toEqual(["2", "1"]);
+    await page.button("Abpfiff")?.fire("click");
+    expect(kinds(page)).toEqual(["finishMatch"]);
+    expect(page.room.matches[0]).toMatchObject({ status: "final", score: { home: 2, away: 1 } });
+  });
+
+  it("does not end the match when a helper's goal the page has not seen yet makes the typed score stale", async () => {
+    const page = await openResults();
+    type(page, "3", "1");
+    page.room.helperGoal("m1", "home");
+    await page.button("Abpfiff")?.fire("click");
+    expect(page.sent.map((c) => [c.type, c.expectedVersion])).toEqual([["setScore", 10]]);
+    expect(page.room.matches[0]).toMatchObject({ status: "live", score: { home: 2, away: 1 } });
+    expect(page.notice()).toContain("Jemand hat das Turnier inzwischen geändert.");
+  });
+
+  it("leaves a step the organiser opened meanwhile alone when only the Abpfiff is refused", async () => {
+    const page = await openResults(knockout({ home: 1, away: 0 }));
+    page.room.meanwhile = (command) => {
+      if (command.type !== "setScore") return;
+      page.openStep("settings");
+      page.control("name")[0]!.value = "Neuer Name";
+    };
+    type(page, "2", "2");
+    await page.button("Abpfiff")?.fire("click");
+    expect(kinds(page)).toEqual(["setScore", "finishMatch"]);
+    expect(page.control("name")[0]?.value).toBe("Neuer Name");
+  });
+
+  it("names a typed score that a goal on another device dropped instead of saying Gespeichert", async () => {
+    const page = await openResults(live(1), live(2));
+    type(page, "3", "1", "m2");
+    page.room.meanwhile = () => page.room.helperGoal("m2", "home");
+    const finish = rowOf(page, "m1").find((n) => n.tag === "button" && n.text() === "Abpfiff");
+    await finish[0]?.fire("click");
+    expect(kinds(page)).toEqual(["finishMatch"]);
+    expect(page.notice()).toBe(RESET.replace("{n}", "2"));
   });
 });

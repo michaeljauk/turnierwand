@@ -521,6 +521,7 @@ export const en = {
     results: {
       intro: "Enter or correct results. Helpers do the same on the helper link.",
       setScore: "Set score",
+      scoreInvalid: "The score needs two whole numbers from 0 to 99.",
       inputReset: {
         one: "Match {numbers} was changed. Your entry there was reset.",
         many: "Matches {numbers} were changed. Your entries there were reset.",
