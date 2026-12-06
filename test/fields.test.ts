@@ -7,6 +7,8 @@ import {
   fieldsWord,
   fieldWord,
   hasSeveralFields,
+  matchTexts,
+  matchVocabularyOf,
   nounSlots,
   planFields,
 } from "../public/js/fields.js";
@@ -108,5 +110,81 @@ describe("a free field", () => {
 
   it("is not a field with a running match", () => {
     expect(fieldFree(matches, 1)).toBe(false);
+  });
+});
+
+describe("match vocabulary of a playing-area word", () => {
+  it("is football for a field", () => {
+    expect(matchVocabularyOf("field")).toBe("football");
+  });
+
+  it("is neutral for a table and for a court", () => {
+    expect(matchVocabularyOf("table")).toBe("neutral");
+    expect(matchVocabularyOf("court")).toBe("neutral");
+  });
+
+  it("is football for no word and for a word this page does not know", () => {
+    expect(matchVocabularyOf(undefined)).toBe("football");
+    expect(matchVocabularyOf(null)).toBe("football");
+    expect(matchVocabularyOf("hall")).toBe("football");
+  });
+});
+
+describe("catalog with the match texts of a word", () => {
+  for (const locale of ["de", "en"] as const) {
+    const ui = messagesFor(locale).ui;
+
+    it(`gives the ${locale} catalog itself for a field, no word and an unknown word`, () => {
+      for (const noun of ["field", undefined, "hall"]) expect(matchTexts(ui, noun)).toBe(ui);
+    });
+
+    it(`replaces the ${locale} match texts for a table and a court, and nothing else`, () => {
+      for (const noun of ["table", "court"]) {
+        const texts = matchTexts(ui, noun);
+        expect(texts.helper.finish).toBe(ui.neutralMatch.helper.finish);
+        expect(texts.helper.finish).not.toBe(ui.helper.finish);
+        expect(texts.helper.plus).toBe(ui.helper.plus);
+        expect(texts.common.errorGeneric).toBe(ui.common.errorGeneric);
+        expect(texts.fieldNouns).toBe(ui.fieldNouns);
+      }
+    });
+
+    it(`leaves the ${locale} football catalog as it was after it built a neutral one`, () => {
+      const before = JSON.stringify(ui);
+      matchTexts(ui, "table");
+      expect(JSON.stringify(ui)).toBe(before);
+    });
+
+    it(`builds the neutral ${locale} catalog once`, () => {
+      expect(matchTexts(ui, "table")).toBe(matchTexts(ui, "court"));
+    });
+  }
+
+  it("reads points, start and end in German for a table", () => {
+    const texts = matchTexts(messagesFor("de").ui, "table");
+    expect([texts.helper.goalHome, texts.helper.start, texts.helper.finish]).toEqual([
+      "Punkt Heim",
+      "Start",
+      "Schluss",
+    ]);
+    expect(texts.helper.penalties).toBe("Entscheidung");
+    expect(texts.plan.goals).toBe("Erzielt");
+  });
+
+  it("keeps a text that is no match text in the neutral catalog, also deep in a tree", () => {
+    for (const locale of ["de", "en"] as const) {
+      const ui = messagesFor(locale).ui;
+      const neutral = matchTexts(ui, "table");
+      // A sentence next to the six match sentences of the audit log, and one of the same tree.
+      expect(neutral.audit.sentences.create).toBe(ui.audit.sentences.create);
+      expect(neutral.audit.sentences.goal).toBe(ui.neutralMatch.audit.sentences.goal);
+      expect(neutral.audit.sentences.goal).not.toBe(ui.audit.sentences.goal);
+      expect(neutral.audit.line).toBe(ui.audit.line);
+    }
+  });
+
+  it("is a catalog without neutral texts for a stub that has none", () => {
+    const stub = { helper: { finish: "Abpfiff" } };
+    expect(matchTexts(stub, "table")).toBe(stub);
   });
 });

@@ -2,7 +2,7 @@
 // empty score boxes for unplayed matches, the group tables and a QR code to the live plan. Paper
 // keeps the planned times: an expected time is out of date once it is printed.
 
-import { dateText, fill, h, readData, slot, t } from "./core.js";
+import { dateText, fill, h, readData, slot, t, useMatchWords } from "./core.js";
 import { emptyText } from "./empty-states.js";
 import { fieldNounOf, hasSeveralFields } from "./fields.js";
 import { bracketHeading, groupTables, qrCode, renderHeader, scheduleTable } from "./views.js";
@@ -11,6 +11,7 @@ const snapshot = readData("turnierwand-snapshot");
 
 function render() {
   if (!snapshot) return;
+  useMatchWords(fieldNounOf(snapshot));
   renderHeader(snapshot, dateText);
   const parts = [];
   for (const group of snapshot.groups) {

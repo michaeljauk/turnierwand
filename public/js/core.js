@@ -2,6 +2,7 @@
 // string comes from the catalog that the server puts into the page (src/i18n).
 
 import { errorMessage } from "./error-text.js";
+import { matchTexts } from "./fields.js";
 import { WRITE_EVENT } from "./nav-core.js";
 import { requestJson } from "./net.js";
 import { knockoutRound } from "./round-name.js";
@@ -13,8 +14,27 @@ const uiData = JSON.parse(document.getElementById("turnierwand-ui")?.textContent
 
 /** "de" or "en". */
 export const locale = uiData.locale ?? "de";
-/** The page text of the locale. */
-export const t = uiData.ui ?? {};
+/** The page text of the locale, with the match words of the football vocabulary. */
+const catalog = uiData.ui ?? {};
+
+/**
+ * The page text of the locale. It reads with the match words of the tournament that the page
+ * showed last (`useMatchWords`), so every text of a page stays `t.helper.finish` and the like.
+ * Football until a page has a tournament.
+ */
+export let t = catalog;
+
+/**
+ * Switches `t` to the match words of a tournament. Every page entry must call it with the
+ * playing-area word of its snapshot before it draws from that snapshot, on each snapshot it draws:
+ * a page that skips it reads football. A page shows one tournament and a language switch reloads
+ * the page, so one module-wide `t` is enough and no view needs the texts as an argument.
+ *
+ * @param {unknown} noun what the tournament calls a playing area (`fieldNounOf`)
+ */
+export function useMatchWords(noun) {
+  t = matchTexts(catalog, noun);
+}
 
 /** Ordinal of a number: "1st" in English, "1." in German. Same rule as the server. */
 export function ordinal(n) {

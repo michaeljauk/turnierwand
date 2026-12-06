@@ -110,16 +110,16 @@ describe("a helper entry that the room refused", () => {
   });
 
   it.each([
-    ["field", "Lege mehr Felder an"],
-    ["table", "Lege mehr Tische an"],
-    ["court", "Lege mehr Plätze an"],
+    ["field", "Abpfiff", "Lege mehr Felder an"],
+    ["table", "Schluss", "Lege mehr Tische an"],
+    ["court", "Schluss", "Lege mehr Plätze an"],
   ])(
-    "names the playing areas in the Abpfiff toast of a tournament of %s",
-    async (noun, sentence) => {
+    "names the playing areas in the end toast of a tournament of %s",
+    async (noun, end, sentence) => {
       vi.useFakeTimers();
       const page = await openRefused(noun, body, finish);
       const toast = page.body.find((n) => n.classList.contains("toast"))[0];
-      expect(toast?.text()).toContain("Abpfiff nicht gesendet: ");
+      expect(toast?.text()).toContain(`${end} nicht gesendet: `);
       expect(toast?.text()).toContain(sentence);
     },
   );

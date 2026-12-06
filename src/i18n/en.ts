@@ -42,6 +42,90 @@ export const en = {
       table: { one: "Table", many: "Tables", short: "T", textOne: "table", textMany: "tables" },
       court: { one: "Court", many: "Courts", short: "C", textOne: "court", textMany: "courts" },
     },
+    /**
+     * The texts that read different when a tournament calls its playing areas tables or courts
+     * (`matchVocabularyOf` in public/js/fields.js): points, start, end and a decider instead of
+     * goals, kick-off, full time and penalties. Each text sits at the key path of the football
+     * text it replaces, and a sentence has its own text, so grammar stays right. Pages take the
+     * catalog through `matchTexts`.
+     */
+    neutralMatch: {
+      common: {
+        overdueClear: "{match} has been running for {minutes} min. Forgot to finish?",
+      },
+      detail: {
+        goToFinish: "Go to finish",
+        decisionShootout: "{group}: a tie, a decider is needed",
+      },
+      criteria: {
+        goalDifference: "Difference (scored)",
+        goalsFor: "Points scored",
+        penalties: "Decider in the match",
+        shootout: "Decider after the group",
+      },
+      decisions: {
+        shootoutTitle: "Decider after the group",
+        shootoutNeeded: "{group}: tie between {teams}. Enter the decider result, best first.",
+        shootoutNone: "No group needs a decider.",
+      },
+      audit: {
+        sentences: {
+          setShootout: "Result of the decider after the group entered",
+          startMatch: "Start match {match}: {home} against {away}",
+          goal: "Point for {team}, match {match}{now}",
+          goalTaken: "Point for {team} taken back, match {match}{now}",
+          setPenalties: "Decider of match {match}: {penalties}",
+          finishMatch: "End match {match}: {home} {score} {away}",
+        },
+      },
+      issueTexts: {
+        invalidTime: "A start time is not valid. Check the date and start time in the settings.",
+        undecidedKnockout: "A knockout match needs a winner. Enter the decider.",
+        invalidShootout: "A decider result does not fit the teams that are level. Enter it again.",
+      },
+      errors: {
+        needsPenalties: "The match is level. Enter the decider first.",
+        notLevel: "A decider needs a level score. Check the score.",
+        penaltiesLevel: "A decider needs a winner. Enter the result with the winner.",
+        penaltiesInGroupMatch: "A group match has no decider. Enter only the score.",
+        penaltiesFinal: "The match has ended. Only the organisers change its decider now.",
+      },
+      plan: {
+        results: "Ended",
+        goals: "Scored",
+        decidedBy: "Criterion: {criterion}",
+        afterPenalties: "{home}:{away} after the decider",
+      },
+      helper: {
+        title: "Enter points",
+        intro: "Point? Tap +1. Every point counts once, even with two helpers.",
+        start: "Start",
+        goalHome: "Point home",
+        goalAway: "Point away",
+        penalties: "Decider",
+        penaltiesHome: "Decider home",
+        penaltiesAway: "Decider away",
+        savePenalties: "Save decider",
+        finish: "End",
+        finishBlocked: "Level: enter the decider before the end.",
+        finishConfirm: "End match {n} at {score}?",
+        finishQueued: "Finish is entered and is being sent.",
+        finishNotSent: "End not sent: {message}",
+        entryStart: "Match {n}: start",
+        entryPenalties: "Match {n}: decider {home}:{away}",
+        entryPenaltiesCleared: "Match {n}: decider removed",
+        entryFinish: "Match {n}: end",
+        entryGoalFor: "Point for {team}",
+        entryGoalOff: "Point taken off {team}",
+        entryPenaltiesShort: "Decider {home}:{away}",
+        entryPenaltiesClearedShort: "Decider removed",
+        toastGoalFor: "Point for {team} entered.",
+        toastGoalOff: "Point taken off {team}.",
+        undoLastWaits: "Only once the finish is saved.",
+        penaltiesHint: "Level: count the decider with +1, then tap End.",
+        penaltiesLevel: "A decider needs a winner. Keep counting until one side leads.",
+      },
+    },
     common: {
       otherLanguage: "Deutsch",
       skipToContent: "Skip to content",

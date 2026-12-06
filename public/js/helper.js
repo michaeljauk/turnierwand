@@ -22,6 +22,7 @@ import {
   showConnection,
   slot,
   t,
+  useMatchWords,
 } from "./core.js";
 import { planPending } from "./empty-states.js";
 import { onEveryMinute, timingOf } from "./forecast.js";
@@ -948,6 +949,7 @@ function showLink() {
 
 function render() {
   if (!snapshot) return;
+  useMatchWords(fieldNounOf(snapshot));
   timing = timingFor(snapshot);
   const name = slot("name");
   if (name) name.textContent = snapshot.tournament.name;

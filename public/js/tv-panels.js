@@ -134,13 +134,20 @@ export function pageOfField(runs, field) {
 }
 
 /**
- * A key that changes when something the hall view draws changes: matches, groups, teams, name.
- * Layout work (measuring panels) is skipped while the key stays the same.
+ * A key that changes when something the hall view draws changes: matches, groups, teams, name and
+ * the word for a playing area (it names lanes and sets the match words). Layout work (measuring
+ * panels) is skipped while the key stays the same.
  *
- * @param {{ matches: object[], groups: object[], teams: object[], tournament: { name: string } }} snapshot
+ * @param {{ matches: object[], groups: object[], teams: object[], tournament: { name: string, fieldNoun?: string } }} snapshot
  */
 export const layoutKey = (snapshot) =>
-  JSON.stringify([snapshot.matches, snapshot.groups, snapshot.teams, snapshot.tournament.name]);
+  JSON.stringify([
+    snapshot.matches,
+    snapshot.groups,
+    snapshot.teams,
+    snapshot.tournament.name,
+    snapshot.tournament.fieldNoun,
+  ]);
 
 /**
  * Ids of the matches that have a different score in `after` than in `before`: a goal, or a

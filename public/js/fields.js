@@ -53,6 +53,54 @@ export const fieldWord = (t, noun) => wordsOf(t, noun).one;
 export const fieldsWord = (t, noun) => wordsOf(t, noun).many;
 
 /**
+ * The words a tournament uses for its matches. A field is football: goals, kick-off, final whistle,
+ * a shoot-out. A table or a court is a game of its own: points, start, end, a decider.
+ *
+ * @typedef {"football" | "neutral"} MatchVocabulary
+ */
+
+/**
+ * The one rule that maps the word of a playing area to the match words: "field" and every word
+ * this page does not know read football, "table" and "court" read neutral.
+ *
+ * @param {unknown} noun
+ * @returns {MatchVocabulary}
+ */
+export const matchVocabularyOf = (noun) => (knownNoun(noun) === "field" ? "football" : "neutral");
+
+/**
+ * The catalog with the texts of a vocabulary (`ui.neutralMatch` holds the neutral ones, at the
+ * same key paths as the football texts they replace). Football returns the catalog itself.
+ * Memoised per catalog, so a page that asks on every render gets the same object back.
+ *
+ * @template {object} T
+ * @param {T & { neutralMatch?: object }} t
+ * @param {unknown} noun
+ * @returns {T}
+ */
+export function matchTexts(t, noun) {
+  if (matchVocabularyOf(noun) === "football" || !t.neutralMatch) return t;
+  let texts = neutralTexts.get(t);
+  if (!texts) {
+    texts = overlay(t, t.neutralMatch);
+    neutralTexts.set(t, texts);
+  }
+  return texts;
+}
+
+/** The neutral catalog of each football catalog that was asked for one. */
+const neutralTexts = new WeakMap();
+
+/** A copy of `base` with the texts of `texts` at their key paths. */
+function overlay(base, texts) {
+  const copy = { ...base };
+  for (const [key, text] of Object.entries(texts)) {
+    copy[key] = typeof text === "string" ? text : overlay(base[key], text);
+  }
+  return copy;
+}
+
+/**
  * The values of the `{noun}` and `{nouns}` slots of a sentence: the words as they read inside a
  * sentence ("one link per table"). German nouns keep their capital letter, English ones do not.
  */
