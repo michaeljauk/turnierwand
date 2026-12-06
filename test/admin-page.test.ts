@@ -101,15 +101,20 @@ class StoredRoom {
   version = 10;
   stages: object[];
   groups: object[];
+  matches: Record<string, unknown>[];
   readonly refuseOnce = new Map<string, string>();
 
   constructor(private readonly options: Options) {
     this.stages = options.stages ?? [];
     this.groups = options.groups ?? [];
+    this.matches = (options.matches ?? []) as Record<string, unknown>[];
   }
 
   snapshot() {
-    return snapshotOf({ ...this.options, stages: this.stages, groups: this.groups }, this.version);
+    return snapshotOf(
+      { ...this.options, stages: this.stages, groups: this.groups, matches: this.matches },
+      this.version,
+    );
   }
 
   apply(command: Sent & { expectedVersion: number }) {
@@ -123,8 +128,14 @@ class StoredRoom {
     }
     if (command.type === "setStages") this.stages = command.stages as object[];
     if (command.type === "setGroups") this.groups = command.groups as object[];
+    if (command.type === "setScore") this.change(command.matchId, { score: command.score });
+    if (command.type === "finishMatch") this.change(command.matchId, { status: "finished" });
     this.version += 1;
     return { status: 200, body: { ok: true, version: this.version } };
+  }
+
+  private change(matchId: unknown, patch: object) {
+    this.matches = this.matches.map((m) => (m.id === matchId ? { ...m, ...patch } : m));
   }
 }
 
@@ -173,6 +184,7 @@ async function openAdmin(options: Options, room = new StoredRoom(options)) {
     button: (text: string) => step.find((n) => n.tag === "button" && n.text() === text)[0],
     control: (name: string) => step.find((n) => n.attrs.name === name),
     text: () => step.text(),
+    notice: () => page.slot("notice").text(),
   };
 }
 
@@ -971,5 +983,116 @@ describe("match words of the organiser pages", () => {
       const sentences = page.step.find((n) => n.tag === "li" && n.attrs.class === "warning");
       expect(sentences.map((n) => n.text()).join(" ")).toContain(words.issue);
     });
+  });
+});
+
+describe("Abpfiff of a results row with a typed score", () => {
+  const live = (score = { home: 1, away: 1 }) => ({
+    id: "m1",
+    number: 1,
+    stageId: "groups",
+    groupId: null,
+    round: 1,
+    field: 1,
+    scheduledAt: "2027-01-09T09:00",
+    status: "live",
+    startedAt: "2027-01-09T09:00",
+    finishedAt: null,
+    expectedAt: null,
+    expectedNotBefore: false,
+    home: { kind: "team", teamId: "t1" },
+    away: { kind: "team", teamId: "t2" },
+    score,
+    penalties: null,
+    needsPenalties: false,
+    decides: null,
+  });
+  const openResults = (match: object = live()) =>
+    openAdmin({ step: "results", teams: 2, matches: [match] });
+  const type = (page: Awaited<ReturnType<typeof openAdmin>>, home: string, away: string) => {
+    page.control("s-home")[0]!.value = home;
+    page.control("s-away")[0]!.value = away;
+  };
+  const kinds = (page: Awaited<ReturnType<typeof openAdmin>>) => page.sent.map((c) => c.type);
+
+  it("saves the typed score and then ends the match with it", async () => {
+    const page = await openResults();
+    type(page, "2", "1");
+    await page.button("Abpfiff")?.fire("click");
+    expect(page.sent.map((c) => [c.type, c.score])).toEqual([
+      ["setScore", { home: 2, away: 1 }],
+      ["finishMatch", undefined],
+    ]);
+    expect(page.room.matches[0]).toMatchObject({ status: "finished", score: { home: 2, away: 1 } });
+  });
+
+  it("only ends the match when the typed score is the saved one", async () => {
+    const page = await openResults();
+    await page.button("Abpfiff")?.fire("click");
+    expect(kinds(page)).toEqual(["finishMatch"]);
+  });
+
+  it.each([
+    ["an emptied field", "", "1"],
+    ["a negative number", "-1", "1"],
+    ["a number above 99", "100", "1"],
+    ["a fraction", "1.5", "1"],
+  ])("sends nothing for %s, keeps the match live and says why", async (_name, home, away) => {
+    const page = await openResults();
+    type(page, home, away);
+    await page.button("Abpfiff")?.fire("click");
+    expect(page.sent).toEqual([]);
+    expect(page.room.matches[0]).toMatchObject({ status: "live" });
+    expect(page.notice()).toBe(
+      "Abpfiff nicht gesendet: Das Ergebnis braucht zwei ganze Zahlen von 0 bis 99.",
+    );
+    expect(page.control("s-home")[0]!.value).toBe(home);
+  });
+
+  it("sends no Abpfiff when the room refuses the score, and keeps the typed score", async () => {
+    const page = await openResults();
+    page.room.refuseOnce.set("setScore", "matchFinal");
+    type(page, "2", "1");
+    await page.button("Abpfiff")?.fire("click");
+    expect(kinds(page)).toEqual(["setScore"]);
+    expect(page.room.matches[0]).toMatchObject({ status: "live", score: { home: 1, away: 1 } });
+    expect(page.notice()).toContain("Das Spiel ist schon beendet");
+    expect(page.control("s-home")[0]!.value).toBe("2");
+    expect(page.control("s-away")[0]!.value).toBe("1");
+  });
+
+  it("keeps Abpfiff off while the match needs a shoot-out", async () => {
+    const page = await openResults({ ...live(), needsPenalties: true });
+    expect(page.button("Abpfiff")?.attrs.disabled).toBeDefined();
+  });
+
+  it("shows one Gespeichert for the score and the Abpfiff together", async () => {
+    const page = await openResults();
+    type(page, "2", "1");
+    await page.button("Abpfiff")?.fire("click");
+    expect(page.notice()).toBe("Gespeichert.");
+    expect(page.step.find((n) => n.tag === "tr" && n.classList.contains("finished"))).toHaveLength(
+      1,
+    );
+  });
+
+  it("sends the Abpfiff with the version the score answer returned", async () => {
+    const page = await openResults();
+    type(page, "2", "1");
+    await page.button("Abpfiff")?.fire("click");
+    expect(page.sent.map((c) => c.expectedVersion)).toEqual([10, 11]);
+  });
+
+  it("shows the saved score after the room refused only the Abpfiff", async () => {
+    const page = await openResults();
+    page.room.refuseOnce.set("finishMatch", "needsPenalties");
+    type(page, "2", "2");
+    await page.button("Abpfiff")?.fire("click");
+    expect(kinds(page)).toEqual(["setScore", "finishMatch"]);
+    // The row was drawn again from the saved state: its key holds the saved score.
+    const row = page.step.find((n) => n.tag === "tr" && n.attrs["data-match"] === "m1")[0]!;
+    expect(row.attrs["data-key"]).toContain('{"home":2,"away":2}');
+    expect(page.room.matches[0]).toMatchObject({ status: "live", score: { home: 2, away: 2 } });
+    expect(page.notice()).toContain("Das Spiel steht unentschieden");
   });
 });

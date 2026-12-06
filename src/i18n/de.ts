@@ -507,6 +507,7 @@ export const de: Messages = {
     results: {
       intro: "Ergebnisse eintragen oder korrigieren. Helfer tun dasselbe über den Helferlink.",
       setScore: "Ergebnis setzen",
+      scoreInvalid: "Das Ergebnis braucht zwei ganze Zahlen von 0 bis 99.",
       inputReset: {
         one: "Spiel {numbers} wurde geändert. Deine Eingabe dort wurde zurückgesetzt.",
         many: "Spiele {numbers} wurden geändert. Deine Eingaben dort wurden zurückgesetzt.",

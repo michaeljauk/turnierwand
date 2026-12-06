@@ -82,6 +82,7 @@ export const MODULE_GRAPH: Readonly<Record<string, readonly string[]>> = {
     "activity.js",
     "adopt-answer.js",
     "command-sender.js",
+    "finish-score.js",
     "publish-problems.js",
     "live-pool.js",
     "live.js",
