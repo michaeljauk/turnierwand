@@ -159,3 +159,86 @@ describe("i18n", () => {
     });
   });
 });
+
+describe("match words", () => {
+  /** Every text of a catalog node by key path, e.g. `helper.finish`. */
+  function flatten(node: object, prefix = ""): Record<string, string> {
+    return Object.fromEntries(
+      Object.entries(node).flatMap(([key, value]) =>
+        typeof value === "string"
+          ? [[`${prefix}${key}`, value]]
+          : typeof value === "object" && value !== null
+            ? Object.entries(flatten(value, `${prefix}${key}.`))
+            : [],
+      ),
+    );
+  }
+
+  /** The words of a football match that a table or a court tournament must not read. */
+  const FOOTBALL_WORDS = {
+    de: /\b(?:Tor|Tore|Toren)\b|Tordifferenz|Anpfiff|Abpfiff|abgepfiffen|Neunmeter|schießen|Anstoß|Elfmeter/,
+    en: /\b(?:goals?|kick[- ]?off|(?:final )?whistle|penalt(?:y|ies)|shoot-?out|full time)\b/i,
+  } as const;
+
+  /** The landing page names the product, not a tournament: its words stay football. */
+  const outOfScope = (path: string) => path.startsWith("home.");
+
+  const texts = (locale: (typeof LOCALES)[number]) => {
+    const { neutralMatch, ...football } = messagesFor(locale).ui;
+    return { football: flatten(football), neutral: flatten(neutralMatch) };
+  };
+
+  it("finds a football word where one is", () => {
+    expect(FOOTBALL_WORDS.de.test("Tor für {team}")).toBe(true);
+    expect(FOOTBALL_WORDS.de.test("Zum Abpfiff")).toBe(true);
+    expect(FOOTBALL_WORDS.de.test("Entscheidungsschießen")).toBe(true);
+    expect(FOOTBALL_WORDS.en.test("Goal for {team}")).toBe(true);
+    expect(FOOTBALL_WORDS.en.test("Kick off")).toBe(true);
+    expect(FOOTBALL_WORDS.de.test("Organisatoren-Gruppe")).toBe(false);
+    expect(FOOTBALL_WORDS.en.test("Point for {team}")).toBe(false);
+  });
+
+  for (const locale of LOCALES) {
+    it(`has a neutral ${locale} text at the key of an existing text, different from it`, () => {
+      const { football, neutral } = texts(locale);
+      expect(Object.keys(neutral).length).toBeGreaterThan(40);
+      for (const [path, text] of Object.entries(neutral)) {
+        expect(football[path], path).toBeDefined();
+        expect(text, path).not.toBe(football[path]);
+      }
+    });
+
+    it(`has no football word in a neutral ${locale} text`, () => {
+      const { neutral } = texts(locale);
+      // A slot name such as `{penalties}` is code, not a word of the text.
+      const named = Object.entries(neutral)
+        .filter(([, text]) => FOOTBALL_WORDS[locale].test(text.replace(/\{\w+(?::ord)?\}/g, "")))
+        .map(([path]) => path);
+      expect(named).toEqual([]);
+    });
+
+    it(`has a neutral ${locale} text for every football ${locale} text of a tournament`, () => {
+      const { football, neutral } = texts(locale);
+      const missing = Object.entries(football)
+        .filter(([path, text]) => !outOfScope(path) && FOOTBALL_WORDS[locale].test(text))
+        .map(([path]) => path)
+        .filter((path) => !(path in neutral));
+      expect(missing).toEqual([]);
+    });
+
+    it(`keeps the slots of a ${locale} text in its neutral text`, () => {
+      const { football, neutral } = texts(locale);
+      const slots = (text: string) =>
+        [...text.matchAll(/\{\w+(?::ord)?\}/g)].map((m) => m[0]).sort();
+      for (const [path, text] of Object.entries(neutral)) {
+        expect({ path, slots: slots(text) }).toEqual({ path, slots: slots(football[path] ?? "") });
+      }
+    });
+  }
+
+  it("has the same neutral keys in German and in English", () => {
+    expect(Object.keys(texts("de").neutral).sort()).toEqual(
+      Object.keys(texts("en").neutral).sort(),
+    );
+  });
+});

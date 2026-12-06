@@ -4,7 +4,8 @@
 // reconnect, polling fallback, and a screen wake lock where the browser has one. Late matches
 // show their expected time, computed again once a minute (forecast.js).
 
-import { dateText, readData, showConnection } from "./core.js";
+import { dateText, readData, showConnection, useMatchWords } from "./core.js";
+import { fieldNounOf } from "./fields.js";
 import { createForecast } from "./forecast.js";
 import { renderBehind } from "./kick-off.js";
 import { connectLive } from "./live.js";
@@ -35,6 +36,7 @@ const hall = full ? null : createHall({ plan, scrolls: () => phone.matches });
 /** Draws the view. `skipIfUnchanged`: a snapshot that repeats what is on screen costs nothing. */
 function draw({ force, skipIfUnchanged }) {
   if (!shown) return;
+  useMatchWords(fieldNounOf(shown));
   renderHeader(shown, dateText);
   renderBehind(shown);
   if (hall) hall.render(shown, { skipIfUnchanged });

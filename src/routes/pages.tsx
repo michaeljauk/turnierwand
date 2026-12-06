@@ -3,7 +3,7 @@ import { getCookie } from "hono/cookie";
 import { sha256Hex } from "../auth/crypto";
 import { groupGoverned, inviteNeedsOidc, oidcConfig } from "../auth/oidc";
 import { readSession, recentSignIn, SESSION_COOKIE, type SessionUser } from "../auth/session";
-import { DEFAULT_FIELD_NOUN, fieldWord, nounSlots } from "../../public/js/fields.js";
+import { DEFAULT_FIELD_NOUN, fieldWord, matchTexts, nounSlots } from "../../public/js/fields.js";
 import { fieldOf } from "../../public/js/helper-view.js";
 import { type AppEnv, publicOrigin, room } from "../http";
 import { BUDGETS, dayOf, type Metric, readPercentiles, readTargets, SHOWN_DAYS } from "../vitals";
@@ -829,12 +829,12 @@ pages.get("/h/:token", async (c) => {
   if (!link) return helperLinkEnded(c, ctx);
   const snapshot = await room(c.env, link.tournament_id).helperSnapshot(link.id);
   if (snapshot.status !== 200) return notFound(c, ctx);
-  const t = ctx.t.helper;
+  const noun = snapshot.fieldNoun ?? DEFAULT_FIELD_NOUN;
+  const t = matchTexts(ctx.t, noun).helper;
   // A link for one field, and a tournament with one field, offer no choice of another field; the
   // page shows it hidden from the start.
   const fieldLink = fieldOf(new URL(c.req.url).search) !== null;
   const hideFieldChoice = fieldLink || !snapshot.severalFields;
-  const noun = snapshot.fieldNoun ?? DEFAULT_FIELD_NOUN;
   return renderPage(
     c,
     <Document
@@ -903,7 +903,7 @@ pages.get("/t/:slug", async (c) => {
   const found = await publicTournament(c);
   if (!found) return notFound(c, ctx);
   const { row, snapshot } = found;
-  const t = ctx.t.plan;
+  const t = matchTexts(ctx.t, snapshot.fieldNoun).plan;
   const hidden = snapshot.hideRanking === true;
   const slug = c.req.param("slug");
   return renderPage(

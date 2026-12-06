@@ -21,6 +21,7 @@ import {
   teamName,
   timeOf,
   wireLogout,
+  useMatchWords,
   withLang,
 } from "./core.js";
 import { activityLine } from "./activity.js";
@@ -2017,6 +2018,7 @@ function renderStatus() {
 }
 
 function render() {
+  useMatchWords(fieldNounOf(snap));
   renderStatus();
   const container = slot("step");
   container.dataset.stepCurrent = step;

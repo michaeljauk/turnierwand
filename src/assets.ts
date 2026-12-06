@@ -37,6 +37,7 @@ export const assetPath = (path: string): string => `/v/${BUILD}${path}`;
 export const MODULE_GRAPH: Readonly<Record<string, readonly string[]>> = {
   "account.js": [
     "core.js",
+    "fields.js",
     "error-text.js",
     "nav-core.js",
     "net.js",
@@ -53,6 +54,7 @@ export const MODULE_GRAPH: Readonly<Record<string, readonly string[]>> = {
   ],
   "admin-list.js": [
     "core.js",
+    "fields.js",
     "error-text.js",
     "nav-core.js",
     "net.js",
@@ -117,6 +119,7 @@ export const MODULE_GRAPH: Readonly<Record<string, readonly string[]>> = {
   ],
   "auth.js": [
     "core.js",
+    "fields.js",
     "error-text.js",
     "nav-core.js",
     "net.js",
@@ -219,6 +222,7 @@ export const MODULE_GRAPH: Readonly<Record<string, readonly string[]>> = {
   ],
   "site.js": [
     "core.js",
+    "fields.js",
     "error-text.js",
     "nav-core.js",
     "net.js",

@@ -40,6 +40,15 @@ export function fieldWord(t: FieldTexts, noun: string): string;
 /** "Tische": the plural as a label. */
 export function fieldsWord(t: FieldTexts, noun: string): string;
 
+/** The words a tournament uses for its matches: football for a field, neutral otherwise. */
+export type MatchVocabulary = "football" | "neutral";
+
+/** The match vocabulary of a playing-area word; football for no word or an unknown one. */
+export function matchVocabularyOf(noun: unknown): MatchVocabulary;
+
+/** The catalog with the match texts of the vocabulary of `noun`; football gives `t` itself. */
+export function matchTexts<T extends object>(t: T & { neutralMatch?: object }, noun: unknown): T;
+
 /** The `{noun}` and `{nouns}` slot values of a sentence. */
 export function nounSlots(t: FieldTexts, noun: string): { noun: string; nouns: string };
 

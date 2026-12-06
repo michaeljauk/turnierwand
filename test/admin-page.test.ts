@@ -840,3 +840,136 @@ describe("word for a playing area", () => {
     expect(count?.parent?.text()).toContain("Tische");
   });
 });
+
+describe("match words of the organiser pages", () => {
+  /** Each word a tournament can choose or leave out, with the match words it reads. */
+  const NOUNS: [string | undefined, "football" | "neutral"][] = [
+    ["field", "football"],
+    ["table", "neutral"],
+    ["court", "neutral"],
+    [undefined, "football"],
+  ];
+  const WORDS = {
+    football: {
+      start: "Anpfiff",
+      finish: "Abpfiff",
+      overdue: "Spiel 1 läuft seit 20 Min. Abpfiff vergessen?Zum Abpfiff",
+      criterion: "Tordifferenz",
+      issue: "Neunmeterschießen",
+      sentence: "Helfer Feld 1: Tor für FC Team 1, Spiel 16, jetzt 1:0",
+    },
+    neutral: {
+      start: "Start",
+      finish: "Schluss",
+      overdue: "Spiel 1 läuft seit 20 Min. Schluss vergessen?Zum Schluss",
+      criterion: "Punktdifferenz",
+      issue: "Entscheidung",
+      sentence: "Helfer Feld 1: Punkt für FC Team 1, Spiel 16, jetzt 1:0",
+    },
+  } as const;
+  const STAGE = {
+    id: "groups",
+    kind: "group",
+    order: 1,
+    matchMinutes: 10,
+    pauseMinutes: 2,
+    fields: 1,
+    legs: 1,
+  };
+  const match = (number: number, time: string, progress: object = {}) => ({
+    id: `m${number}`,
+    number,
+    stageId: "groups",
+    groupId: null,
+    round: 1,
+    field: 1,
+    scheduledAt: `2027-01-09T${time}`,
+    status: "scheduled",
+    startedAt: null,
+    finishedAt: null,
+    expectedAt: null,
+    expectedNotBefore: false,
+    home: { kind: "team", teamId: `t${2 * number - 1}` },
+    away: { kind: "team", teamId: `t${2 * number}` },
+    score: null,
+    penalties: null,
+    needsPenalties: false,
+    decides: null,
+    ...progress,
+  });
+  const LIVE = { status: "live", startedAt: "2027-01-09T09:15", score: { home: 0, away: 0 } };
+  afterEach(() => vi.useRealTimers());
+
+  describe.each(NOUNS)("a tournament with the word %s", (fieldNoun, vocabulary) => {
+    const words = WORDS[vocabulary];
+    const base = { teams: 4, stages: [STAGE], ...(fieldNoun ? { fieldNoun } : {}) };
+
+    it("names start and end on the buttons of the results step", async () => {
+      const page = await openAdmin({
+        ...base,
+        step: "results",
+        matches: [match(1, "09:00", LIVE), match(2, "09:12")],
+      });
+      expect(page.button(words.start)).toBeDefined();
+      expect(page.button(words.finish)).toBeDefined();
+    });
+
+    it("names the end in the hint of a live match past its time", async () => {
+      vi.useFakeTimers({ now: new Date("2027-01-09T09:35:00+01:00") });
+      const page = await openAdmin({
+        ...base,
+        step: "overview",
+        matches: [match(1, "09:00", LIVE), match(2, "09:12")],
+      });
+      const hints = page.step.find((n) => n.classList.contains("next-overdue"));
+      expect(hints.map((n) => n.text())).toEqual([words.overdue]);
+    });
+
+    it("names the tie-break criterion in the settings step", async () => {
+      const page = await openAdmin({ ...base, step: "settings" });
+      expect(page.text()).toContain(words.criterion);
+    });
+
+    it("writes a goal of the activity log with the words of the tournament", async () => {
+      const entry = {
+        seq: 2,
+        at: "2027-01-09T09:30:00Z",
+        actor: { kind: "helper", linkId: "link-1" },
+        type: "goal",
+        subject: "m1",
+        command: { type: "goal", matchId: "m1", side: "home", delta: 1 },
+        after: { status: "live", score: { home: 1, away: 0 }, penalties: null },
+      };
+      const page = await openAdmin({
+        ...base,
+        step: "audit",
+        matches: [
+          {
+            id: "m1",
+            number: 16,
+            field: 1,
+            home: { kind: "team", teamId: "t1" },
+            away: { kind: "team", teamId: "t2" },
+          },
+        ],
+        auditEntries: [entry],
+        helperLinks: [
+          { id: "link-1", label: "Feld 1", createdAt: "2027-01-09T08:00:00Z", revokedAt: null },
+        ],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(page.step.text()).toContain(words.sentence);
+    });
+
+    it("names the decider in the problem list of the publish step", async () => {
+      const page = await openAdmin({
+        ...base,
+        step: "publish",
+        issues: [{ severity: "warning", code: "undecidedKnockout", message: "", subject: "m2" }],
+      });
+      const sentences = page.step.find((n) => n.tag === "li" && n.attrs.class === "warning");
+      expect(sentences.map((n) => n.text()).join(" ")).toContain(words.issue);
+    });
+  });
+});

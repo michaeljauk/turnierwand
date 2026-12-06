@@ -350,7 +350,7 @@ describe("helper page of a late tournament", () => {
       "09:40",
     );
     expect(hints(page)).toEqual([
-      ["overdue clear", "Spiel 3 auf Tisch 3 läuft seit 25 Min. Abpfiff vergessen?"],
+      ["overdue clear", "Spiel 3 auf Tisch 3 läuft seit 25 Min. Schluss vergessen?"],
     ]);
   });
 });

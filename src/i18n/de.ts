@@ -19,6 +19,89 @@ export const de: Messages = {
       table: { one: "Tisch", many: "Tische", short: "T", textOne: "Tisch", textMany: "Tische" },
       court: { one: "Platz", many: "Plätze", short: "P", textOne: "Platz", textMany: "Plätze" },
     },
+    neutralMatch: {
+      common: {
+        overdueClear: "{match} läuft seit {minutes} Min. Schluss vergessen?",
+      },
+      detail: {
+        goToFinish: "Zum Schluss",
+        decisionShootout: "{group}: Gleichstand, eine Entscheidung ist nötig",
+      },
+      criteria: {
+        goalDifference: "Punktdifferenz",
+        goalsFor: "Erzielte Punkte",
+        penalties: "Entscheidung im Spiel",
+        shootout: "Entscheidung nach der Gruppe",
+      },
+      decisions: {
+        shootoutTitle: "Entscheidung nach der Gruppe",
+        shootoutNeeded:
+          "{group}: Gleichstand zwischen {teams}. Trage das Ergebnis der Entscheidung ein, der Beste zuerst.",
+        shootoutNone: "Keine Gruppe braucht eine Entscheidung.",
+      },
+      audit: {
+        sentences: {
+          setShootout: "Ergebnis der Entscheidung nach der Gruppe eingetragen",
+          startMatch: "Start Spiel {match}: {home} gegen {away}",
+          goal: "Punkt für {team}, Spiel {match}{now}",
+          goalTaken: "Punkt für {team} zurückgenommen, Spiel {match}{now}",
+          setPenalties: "Entscheidung von Spiel {match}: {penalties}",
+          finishMatch: "Schluss Spiel {match}: {home} {score} {away}",
+        },
+      },
+      issueTexts: {
+        invalidTime: "Eine Startzeit stimmt nicht. Prüfe Datum und Beginn in den Einstellungen.",
+        undecidedKnockout: "Ein K.-o.-Spiel braucht einen Sieger. Trage die Entscheidung ein.",
+        invalidShootout:
+          "Eine Entscheidung passt nicht zu den punktgleichen Teams. Trage sie neu ein.",
+      },
+      errors: {
+        needsPenalties: "Das Spiel steht unentschieden. Trage zuerst die Entscheidung ein.",
+        notLevel: "Eine Entscheidung braucht einen Gleichstand. Prüfe den Spielstand.",
+        penaltiesLevel:
+          "Bei der Entscheidung braucht es einen Sieger. Trage das Ergebnis mit dem Sieger ein.",
+        penaltiesInGroupMatch:
+          "In einem Gruppenspiel gibt es keine Entscheidung. Trage nur den Spielstand ein.",
+        penaltiesFinal:
+          "Das Spiel ist schon beendet. Die Entscheidung ändert jetzt nur die Turnierleitung.",
+      },
+      plan: {
+        results: "Beendet",
+        goals: "Punkte",
+        afterPenalties: "{home}:{away} n. E.",
+      },
+      helper: {
+        title: "Punkte eintragen",
+        intro:
+          "Punkt? Auf +1 tippen. Jeder Punkt zählt genau einmal, auch wenn zwei Helfer tippen.",
+        start: "Start",
+        goalHome: "Punkt Heim",
+        goalAway: "Punkt Gast",
+        penalties: "Entscheidung",
+        penaltiesHome: "Entscheidung Heim",
+        penaltiesAway: "Entscheidung Gast",
+        savePenalties: "Entscheidung speichern",
+        finish: "Schluss",
+        finishBlocked: "Unentschieden: trage vor dem Schluss die Entscheidung ein.",
+        finishConfirm: "Schluss für Spiel {n} beim Stand {score}?",
+        finishQueued: "Schluss ist eingetragen und wird gesendet.",
+        finishNotSent: "Schluss nicht gesendet: {message}",
+        entryStart: "Spiel {n}: Start",
+        entryPenalties: "Spiel {n}: Entscheidung {home}:{away}",
+        entryPenaltiesCleared: "Spiel {n}: Entscheidung gelöscht",
+        entryFinish: "Spiel {n}: Schluss",
+        entryGoalFor: "Punkt für {team}",
+        entryGoalOff: "Punkt abgezogen bei {team}",
+        entryPenaltiesShort: "Entscheidung {home}:{away}",
+        entryPenaltiesClearedShort: "Entscheidung gelöscht",
+        toastGoalFor: "Punkt für {team} eingetragen.",
+        toastGoalOff: "Punkt bei {team} abgezogen.",
+        undoLastWaits: "Erst wenn der Schluss gespeichert ist.",
+        penaltiesHint: "Unentschieden: Zähle die Entscheidung mit +1, dann tippe auf Schluss.",
+        penaltiesLevel:
+          "Bei der Entscheidung braucht es einen Sieger. Zähle weiter, bis eine Seite vorne liegt.",
+      },
+    },
     common: {
       otherLanguage: "English",
       skipToContent: "Zum Inhalt",

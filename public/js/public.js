@@ -2,8 +2,9 @@
 // filtered by group and team through the URL (?group=&team=). Live over the WebSocket. Late
 // matches show their expected time, computed again once a minute (forecast.js).
 
-import { dateText, fill, h, readData, showConnection, slot, t } from "./core.js";
+import { dateText, fill, h, readData, showConnection, slot, t, useMatchWords } from "./core.js";
 import { emptyText } from "./empty-states.js";
+import { fieldNounOf } from "./fields.js";
 import { createForecast } from "./forecast.js";
 import { renderBehind } from "./kick-off.js";
 import { connectShared } from "./live-pool.js";
@@ -43,6 +44,7 @@ const life = pageLife();
 /** Draws `shown`, the snapshot with the expected times for now (`createForecast`). */
 function render(shown) {
   if (!life.alive) return;
+  useMatchWords(fieldNounOf(shown));
   const filter = filterFromUrl();
   renderHeader(shown, dateText);
   renderBehind(shown);
