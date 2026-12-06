@@ -36,6 +36,9 @@ export function finishCommands({ matchId, saved, typed }) {
   const away = countOf(typed.away);
   if (home === null || away === null) return { valid: false };
   const finish = { type: /** @type {const} */ ("finishMatch"), matchId };
+  // The Abpfiff alone carries no version: goals are deltas, so a goal that another device entered
+  // before the Abpfiff happened and counts. Only a differing score is an absolute correction; its
+  // setScore carries the version the page saw, and the room refuses it after a change.
   if (saved?.home === home && saved.away === away) return { valid: true, commands: [finish] };
   const setScore = { type: /** @type {const} */ ("setScore"), matchId, score: { home, away } };
   return { valid: true, commands: [setScore, finish] };
