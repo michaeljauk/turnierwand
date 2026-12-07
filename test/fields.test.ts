@@ -168,7 +168,7 @@ describe("catalog with the match texts of a word", () => {
       "Schluss",
     ]);
     expect(texts.helper.penalties).toBe("Entscheidung");
-    expect(texts.plan.goals).toBe("Erzielt");
+    expect(texts.plan.goals).toBe("Punkte");
   });
 
   it("keeps a text that is no match text in the neutral catalog, also deep in a tree", () => {

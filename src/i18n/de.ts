@@ -28,7 +28,7 @@ export const de: Messages = {
         decisionShootout: "{group}: Gleichstand, eine Entscheidung ist nötig",
       },
       criteria: {
-        goalDifference: "Differenz (erzielt)",
+        goalDifference: "Punktdifferenz",
         goalsFor: "Erzielte Punkte",
         penalties: "Entscheidung im Spiel",
         shootout: "Entscheidung nach der Gruppe",
@@ -67,7 +67,7 @@ export const de: Messages = {
       },
       plan: {
         results: "Beendet",
-        goals: "Erzielt",
+        goals: "Punkte",
         decidedBy: "Kriterium: {criterion}",
         afterPenalties: "{home}:{away} n. Entsch.",
       },
