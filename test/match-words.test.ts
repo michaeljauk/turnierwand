@@ -40,7 +40,7 @@ const WORDS = {
     start: "Start",
     finish: "Schluss",
     results: "Beendet",
-    goals: "Erzielt",
+    goals: "Punkte",
   },
 } as const;
 
@@ -235,7 +235,7 @@ describe.each(NOUNS)("a tournament with the word %s", (noun, vocabulary) => {
     },
     neutral: {
       goalsFor: "Kriterium: Erzielte Punkte",
-      goalDifference: "Kriterium: Differenz (erzielt)",
+      goalDifference: "Kriterium: Punktdifferenz",
       penalties: "Kriterium: Entscheidung im Spiel",
       shootout: "Kriterium: Entscheidung nach der Gruppe",
     },

@@ -932,7 +932,7 @@ describe("match words of the organiser pages", () => {
       start: "Start",
       finish: "Schluss",
       overdue: "Spiel 1 läuft seit 20 Min. Schluss vergessen?Zum Spielende",
-      criterion: "Differenz (erzielt)",
+      criterion: "Punktdifferenz",
       issue: "Entscheidung",
       sentence: "Helfer Feld 1: Punkt für FC Team 1, Spiel 16, jetzt 1:0",
     },

@@ -58,7 +58,7 @@ export const en = {
         decisionShootout: "{group}: a tie, a decider is needed",
       },
       criteria: {
-        goalDifference: "Difference (scored)",
+        goalDifference: "Point difference",
         goalsFor: "Points scored",
         penalties: "Decider in the match",
         shootout: "Decider after the group",
@@ -92,7 +92,7 @@ export const en = {
       },
       plan: {
         results: "Ended",
-        goals: "Scored",
+        goals: "Points",
         decidedBy: "Criterion: {criterion}",
         afterPenalties: "{home}:{away} after the decider",
       },
