@@ -44,7 +44,7 @@ export const en = {
     },
     /**
      * The texts that read different when a tournament calls its playing areas tables or courts
-     * (`matchVocabularyOf` in public/js/fields.js): points, start, end and a decider instead of
+     * (`matchVocabularyOf` in public/js/fields.js): points, start, finish and a decider instead of
      * goals, kick-off, full time and penalties. Each text sits at the key path of the football
      * text it replaces, and a sentence has its own text, so grammar stays right. Pages take the
      * catalog through `matchTexts`.
@@ -75,7 +75,7 @@ export const en = {
           goal: "Point for {team}, match {match}{now}",
           goalTaken: "Point for {team} taken back, match {match}{now}",
           setPenalties: "Decider of match {match}: {penalties}",
-          finishMatch: "End match {match}: {home} {score} {away}",
+          finishMatch: "Finish match {match}: {home} {score} {away}",
         },
       },
       issueTexts: {
@@ -106,15 +106,15 @@ export const en = {
         penaltiesHome: "Decider home",
         penaltiesAway: "Decider away",
         savePenalties: "Save decider",
-        finish: "End",
-        finishBlocked: "Level: enter the decider before the end.",
-        finishConfirm: "End match {n} at {score}?",
+        finish: "Finish",
+        finishBlocked: "Level: enter the decider before you finish.",
+        finishConfirm: "Finish match {n} at {score}?",
         finishQueued: "Finish is entered and is being sent.",
-        finishNotSent: "End not sent: {message}",
+        finishNotSent: "Finish not sent: {message}",
         entryStart: "Match {n}: start",
         entryPenalties: "Match {n}: decider {home}:{away}",
         entryPenaltiesCleared: "Match {n}: decider removed",
-        entryFinish: "Match {n}: end",
+        entryFinish: "Match {n}: finish",
         entryGoalFor: "Point for {team}",
         entryGoalOff: "Point taken off {team}",
         entryPenaltiesShort: "Decider {home}:{away}",
@@ -122,7 +122,7 @@ export const en = {
         toastGoalFor: "Point for {team} entered.",
         toastGoalOff: "Point taken off {team}.",
         undoLastWaits: "Only once the finish is saved.",
-        penaltiesHint: "Level: count the decider with +1, then tap End.",
+        penaltiesHint: "Level: count the decider with +1, then tap Finish.",
         penaltiesLevel: "A decider needs a winner. Keep counting until one side leads.",
       },
     },

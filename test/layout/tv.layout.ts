@@ -182,6 +182,32 @@ describe("TV page: one field", () => {
   );
 });
 
+describe("TV page: resting fields next to playing fields", () => {
+  let site: Awaited<ReturnType<typeof startTvSite>>;
+  beforeAll(async () => {
+    site = await startTvSite(tvSnapshot(FIXTURES["4 fields, 2 live"]!));
+  });
+  afterAll(async () => {
+    await site.stop();
+  });
+
+  it("starts every lane at the top, so the field names line up", async () => {
+    const page = await openTv(site.origin, VIEWPORTS[0]!);
+    const lanes = (await page.evaluate(`[...document.querySelectorAll(".lane")]
+      .filter((lane) => lane.offsetParent !== null)
+      .map((lane) => ({
+        idle: lane.classList.contains("lane-idle"),
+        top: lane.querySelector(".lane-field").getBoundingClientRect().top,
+      }))`)) as { idle: boolean; top: number }[];
+    await page.context().close();
+    // The rule holds only with a resting lane and a playing lane on the same screen.
+    expect(lanes.filter((lane) => lane.idle)).toHaveLength(2);
+    expect(lanes.filter((lane) => !lane.idle)).toHaveLength(2);
+    const tops = lanes.map((lane) => lane.top);
+    expect(Math.max(...tops) - Math.min(...tops), `lane tops ${tops.join(", ")}`).toBeLessThan(1);
+  });
+});
+
 /** The windows one TV browser goes through when someone resizes it, last the phone. */
 const RESIZES = [...VIEWPORTS, { width: 500, height: 900 }];
 const RESIZE_EVENT_MS = 200;

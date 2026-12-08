@@ -63,7 +63,7 @@ export const de: Messages = {
         penaltiesInGroupMatch:
           "In einem Gruppenspiel gibt es keine Entscheidung. Trage nur den Spielstand ein.",
         penaltiesFinal:
-          "Das Spiel ist schon beendet. Die Entscheidung ändert jetzt nur die Turnierleitung.",
+          "Das Spiel ist schon beendet. Nur die Turnierleitung kann die Entscheidung jetzt noch ändern.",
       },
       plan: {
         results: "Beendet",
@@ -677,7 +677,7 @@ export const de: Messages = {
       penaltiesInGroupMatch:
         "In einem Gruppenspiel gibt es kein Neunmeterschießen. Trage nur den Spielstand ein.",
       penaltiesFinal:
-        "Das Spiel ist schon abgepfiffen. Das Neunmeterschießen ändert jetzt nur die Turnierleitung.",
+        "Das Spiel ist schon abgepfiffen. Nur die Turnierleitung kann das Neunmeterschießen jetzt noch ändern.",
       alreadyDrawn:
         "Das Los ist schon gezogen und gilt. Frag die Turnierleitung, wenn es nicht stimmt.",
       reasonRequired: "Ein Platz von Hand braucht einen Grund. Trage einen Grund ein.",
