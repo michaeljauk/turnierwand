@@ -202,8 +202,9 @@ body.tv .page-footer {
   min-height: 0;
 }
 
-/* A field without a live match: its "next" sits in the middle of the lane, not far below a note. */
-.lane-idle {
+/* A field without a live match: its "next" follows the note, not far below it. Next to other
+   lanes it starts at the top like them, so the field names line up; alone it sits in the middle. */
+.lanes-solo .lane-idle {
   justify-content: center;
 }
 
