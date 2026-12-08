@@ -2760,7 +2760,7 @@ body.embed {
 /* Settings that most tournaments never change, folded away. */
 /* A plain fold inside the step card, not a box of its own: no card inside a card. */
 details.advanced {
-  margin: 24px 0 8px;
+  margin: var(--s5) 0;
 }
 
 @media (width <= 600px) {
