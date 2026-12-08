@@ -13,13 +13,15 @@ import {
   participantName,
   scoreText,
   t,
+  withLang,
 } from "../core.js";
-import { fieldLabel, fieldNounOf, hasSeveralFields } from "../fields.js";
+import { fieldLabel, fieldNounOf, hasSeveralFields, nounSlots } from "../fields.js";
 import { kickOff, overdueText } from "../kick-off.js";
 import { overdue } from "../overdue.js";
 import { nextActions } from "./next-actions.js";
 import { overviewCounts, setupChecklist } from "./overview-model.js";
 import { stepLabel, stepLink } from "./parts.js";
+import { readinessChecks, showsReadiness } from "./readiness.js";
 import { DAY_STEPS, HOME } from "./structure.js";
 
 /** @typedef {{ goTo: (step: string, match?: string) => void }} Navigation */
@@ -263,6 +265,156 @@ function nextParts(snap, nav, now) {
   ];
 }
 
+/** The one line under a failed check: what is missing. */
+function problemText(snap, check) {
+  const r = t.readiness;
+  switch (check.id) {
+    case "signIns":
+      return r.signIns;
+    case "helpers":
+      return check.fields === 1
+        ? r.helpersOneField
+        : fmt(r.helpersFields, {
+            links: check.links,
+            fields: check.fields,
+            ...nounSlots(t, fieldNounOf(snap)),
+          });
+    case "public":
+      return check.reason === "broken" ? r.broken : r.draft;
+    case "schedule":
+      if (check.reason === "missing") return r.missing;
+      return check.issues === 1 ? r.issuesOne : fmt(r.issues, { n: check.issues });
+    case "start":
+      return check.reason === "past"
+        ? fmt(r.past, { date: dateText(check.startAt.slice(0, 10)) })
+        : r.unset;
+    default:
+      return r.linksDraft;
+  }
+}
+
+/** The label of the link to the place that fixes a check. */
+function fixLabel(check) {
+  const r = t.readiness;
+  switch (check.id) {
+    case "signIns":
+      return r.signInsFix;
+    case "helpers":
+      return r.helpersFix;
+    case "schedule":
+      return check.reason === "missing" ? t.detail.nextAction[check.fix.step] : r.issuesFix;
+    case "start":
+      return r.startFix;
+    default:
+      return r.publicFix;
+  }
+}
+
+/** The link to the place that fixes a check: a step of this page, or a page of its own. */
+function fixLink(nav, check) {
+  const label = fixLabel(check);
+  return "step" in check.fix
+    ? stepLink(nav, {
+        step: check.fix.step,
+        place: `ready-${check.id}`,
+        label,
+        className: "readiness-fix",
+      })
+    : h("a", { href: withLang(check.fix.href), class: "readiness-fix", text: label });
+}
+
+/** An address to copy: its name, the address in a field, and a copy button. */
+function copyRow(label, url) {
+  const field = h("input", { readonly: true, value: url, class: "mono", "aria-label": label });
+  const copy = h("button", {
+    type: "button",
+    class: "button ghost small",
+    text: t.common.copy,
+    onClick: async () => {
+      try {
+        await navigator.clipboard.writeText(url);
+        copy.textContent = t.common.copied;
+      } catch {
+        field.select();
+      }
+    },
+  });
+  return h(
+    "div",
+    { class: "copy-row readiness-copy" },
+    h("span", { class: "readiness-copy-label", text: label }),
+    field,
+    copy,
+  );
+}
+
+/** The TV and print addresses to copy, with a hint while the tournament is a draft. */
+function linkRows(snap, check, origin) {
+  const plan = `${origin}/t/${snap.tournament.slug}`;
+  return [
+    check.isPublic ? null : h("p", { class: "readiness-problem", text: t.readiness.linksDraft }),
+    copyRow(t.publish.tv, `${plan}/tv`),
+    copyRow(t.publish.print, `${plan}/print`),
+  ];
+}
+
+/** One check: its mark and name, and for a failed check what is missing and where to fix it. */
+function readinessLine(nav, snap, check, origin) {
+  return h(
+    "li",
+    {
+      class: `overview-line readiness-line ${check.ok ? "done" : "open"}`,
+      "data-check": check.id,
+    },
+    h("span", { class: "mark", "aria-label": check.ok ? t.detail.done : t.detail.open }),
+    h("span", { class: "readiness-name", text: t.readiness.names[check.id] }),
+    check.ok
+      ? null
+      : h(
+          "p",
+          { class: "readiness-problem" },
+          h("span", { text: problemText(snap, check) }),
+          " ",
+          fixLink(nav, check),
+        ),
+    check.id === "links" && check.ok ? linkRows(snap, check, origin) : null,
+  );
+}
+
+/**
+ * "Bereit für den Turniertag?": the checks of `readinessChecks`, until the first match starts.
+ *
+ * @param {any} snap
+ * @param {Navigation} nav
+ * @param {string | null} now
+ * @param {ReadinessPage} page
+ */
+function readinessSection(snap, nav, now, page) {
+  if (!showsReadiness(snap)) return null;
+  const checks = readinessChecks(snap, { signIns: page.signIns, now });
+  const open = checks.filter((check) => !check.ok).length;
+  return h(
+    "section",
+    { class: "overview-part readiness", "aria-labelledby": "overview-ready" },
+    h("h2", { id: "overview-ready", text: t.readiness.title }),
+    h("p", {
+      class: "readiness-sum",
+      text: open ? fmt(t.readiness.open, { n: open }) : t.readiness.allSet,
+    }),
+    h(
+      "ul",
+      { class: "overview-list" },
+      checks.map((check) => readinessLine(nav, snap, check, page.origin)),
+    ),
+  );
+}
+
+/**
+ * @typedef {{ signIns?: number | null, origin: string }} ReadinessPage Facts of the page that
+ *   the snapshot does not carry: the working sign-ins of the org's organisers and the origin of
+ *   the public addresses.
+ */
+
 /**
  * The overview of a snapshot. `snap` carries the expected times for `now`, the wall-clock time of
  * the tournament (forecast.js).
@@ -270,8 +422,9 @@ function nextParts(snap, nav, now) {
  * @param {any} snap
  * @param {Navigation} nav
  * @param {string | null} now
+ * @param {ReadinessPage} [page]
  */
-export function renderOverview(snap, nav, now) {
+export function renderOverview(snap, nav, now, page = { origin: "" }) {
   const counts = overviewCounts(snap);
   return h(
     "div",
@@ -282,6 +435,7 @@ export function renderOverview(snap, nav, now) {
       h("h2", { id: "overview-next", text: t.detail.nextTitle }),
       nextParts(snap, nav, now),
     ),
+    readinessSection(snap, nav, now, page),
     h(
       "section",
       { class: "overview-part", "aria-labelledby": "overview-setup" },

@@ -269,6 +269,50 @@
   margin: var(--s3) 0 0;
 }
 
+/* "Bereit für den Turniertag?" (overview.js): a check per line. A failed check names what is
+   missing and links to the place that fixes it; the TV and print addresses sit under their line,
+   indented to the name. */
+.readiness-sum {
+  margin: 0 0 var(--s2);
+}
+
+.readiness-name {
+  font-family: var(--font-display);
+  font-size: var(--t-l);
+  font-weight: var(--display-weight);
+}
+
+.readiness-problem,
+.readiness-copy {
+  flex-basis: 100%;
+  margin: 0;
+  padding-left: calc(22px + var(--s3));
+}
+
+.overview-line a.readiness-fix {
+  font-family: var(--font-text);
+  font-size: var(--t-m);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.readiness-copy-label {
+  flex: 0 0 7rem;
+  font-size: var(--t-s);
+}
+
+/* The address and its button stay on one row; on a phone the name goes above them. */
+.readiness-copy input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+@media (width < 600px) {
+  .readiness-copy-label {
+    flex-basis: 100%;
+  }
+}
+
 /* The tournament day in "Als Nächstes": one row per decision or match, the whole row is the tap
    target. Rows part by a full line, inside the section, without a box of their own. */
 .next-list,
