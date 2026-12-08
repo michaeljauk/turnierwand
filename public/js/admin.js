@@ -60,6 +60,7 @@ import { overviewBack, renderOverview } from "./detail/overview.js";
 import { keepRowInput, lostInputNotice, resultKey } from "./detail/row-input.js";
 import { readHelperForm, writeHelperForm } from "./detail/helper-form.js";
 import { freshRowOf, readRowInput, writeRowInput } from "./detail/row-dom.js";
+import { createRowGuard } from "./detail/row-guard.js";
 import {
   arrangeSettings,
   connectionLabels,
@@ -1549,12 +1550,28 @@ async function finishFromRow(match, readTyped) {
   await sendFromRow(...plan.commands);
 }
 
+/**
+ * A results row waits for one answer at a time: a click while the row's command is on its way is
+ * ignored. The waiting row carries aria-busy; its buttons stay in place and keep the focus.
+ */
+const rowGuard = createRowGuard({
+  onChange: (matchId, busy) => {
+    const row = matchRow(matchId);
+    if (busy) row?.setAttribute("aria-busy", "true");
+    else row?.removeAttribute("aria-busy");
+  },
+});
+
+/** The click handler of a results row button. */
+const rowAction = (matchId, action) => () => rowGuard.run(matchId, action);
+
 function renderResults() {
   const rows = snap.matches.map((m) => {
     const row = h("tr", {
       class: m.id === focusMatch ? `${m.status} focus` : m.status,
       "data-match": m.id,
       "data-key": resultKey(m),
+      "aria-busy": rowGuard.busy(m.id) ? "true" : null,
     });
     const ready = m.home.kind === "team" && m.away.kind === "team";
     const typedText = (key) => ({
@@ -1571,9 +1588,7 @@ function renderResults() {
       actions.push(
         button(
           t.helper.start,
-          async () => {
-            await sendFromRow({ type: "startMatch", matchId: m.id });
-          },
+          rowAction(m.id, () => sendFromRow({ type: "startMatch", matchId: m.id })),
           "button small",
           { disabled: !ready },
         ),
@@ -1582,9 +1597,7 @@ function renderResults() {
       actions.push(
         button(
           t.results.setScore,
-          async () => {
-            await sendFromRow({ type: "setScore", matchId: m.id, score: read("s") });
-          },
+          rowAction(m.id, () => sendFromRow({ type: "setScore", matchId: m.id, score: read("s") })),
           "button ghost small",
         ),
       );
@@ -1592,9 +1605,9 @@ function renderResults() {
         actions.push(
           button(
             t.helper.savePenalties,
-            async () => {
-              await sendFromRow({ type: "setPenalties", matchId: m.id, penalties: read("p") });
-            },
+            rowAction(m.id, () =>
+              sendFromRow({ type: "setPenalties", matchId: m.id, penalties: read("p") }),
+            ),
             "button ghost small",
           ),
         );
@@ -1603,9 +1616,7 @@ function renderResults() {
         actions.push(
           button(
             t.helper.finish,
-            async () => {
-              await finishFromRow(m, readTyped);
-            },
+            rowAction(m.id, () => finishFromRow(m, readTyped)),
             "button small",
             { disabled: m.needsPenalties },
           ),
@@ -1614,9 +1625,7 @@ function renderResults() {
       actions.push(
         button(
           t.helper.undo,
-          async () => {
-            await sendFromRow({ type: "undo", matchId: m.id });
-          },
+          rowAction(m.id, () => sendFromRow({ type: "undo", matchId: m.id })),
           "button ghost small",
         ),
       );

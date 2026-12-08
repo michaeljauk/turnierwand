@@ -1248,6 +1248,68 @@ describe("Abpfiff of a results row with a typed score", () => {
     expect(page.notice()).toBe(RESET.replace("{n}", "2"));
   });
 
+  describe("a results row with a command on its way", () => {
+    const buttonOf = (page: Page, text: string, id = "m1") =>
+      rowOf(page, id).find((n) => n.tag === "button" && n.text() === text)[0]!;
+
+    it("sends the commands of one Abpfiff for a double click", async () => {
+      const page = await openResults();
+      type(page, "2", "1");
+      const finish = buttonOf(page, "Abpfiff");
+      await Promise.all([finish.fire("click"), finish.fire("click")]);
+      expect(kinds(page)).toEqual(["setScore", "finishMatch"]);
+      expect(page.room.matches[0]).toMatchObject({ status: "final", score: { home: 2, away: 1 } });
+      expect(page.notice()).toBe("Gespeichert.");
+    });
+
+    it("marks the row as busy while its command is on its way, and not after the answer", async () => {
+      const page = await openResults(live(1), live(2));
+      const busy: (string | undefined)[] = [];
+      page.room.meanwhile = () => {
+        busy.push(rowOf(page, "m1").attrs["aria-busy"]);
+        // A goal on another device draws the rows again while the command is on its way.
+        page.room.helperGoal("m2", "home");
+        page.liveUpdate();
+        busy.push(rowOf(page, "m1").attrs["aria-busy"]);
+      };
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      expect(busy).toEqual(["true", "true"]);
+      expect(rowOf(page, "m1").attrs["aria-busy"]).toBeUndefined();
+    });
+
+    it("takes the next click of a row after the room refused its command", async () => {
+      const page = await openResults();
+      page.room.refuseOnce.set("setScore", "matchFinal");
+      type(page, "2", "1");
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      expect(kinds(page)).toEqual(["setScore", "setScore"]);
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 2, away: 1 } });
+      expect(rowOf(page, "m1").attrs["aria-busy"]).toBeUndefined();
+    });
+
+    it("keeps another row usable while one row waits for its answer", async () => {
+      const page = await openResults(live(1), live(2));
+      type(page, "2", "0", "m1");
+      type(page, "0", "3", "m2");
+      let other: Promise<void> | undefined;
+      page.room.meanwhile = () => {
+        page.room.meanwhile = null;
+        other = buttonOf(page, "Ergebnis setzen", "m2").fire("click");
+      };
+      await buttonOf(page, "Ergebnis setzen", "m1").fire("click");
+      await other;
+      expect(page.sent.map((c) => [c.type, c.matchId])).toEqual([
+        ["setScore", "m1"],
+        ["setScore", "m2"],
+      ]);
+      expect(page.room.matches.map((m) => m.score)).toEqual([
+        { home: 2, away: 0 },
+        { home: 0, away: 3 },
+      ]);
+    });
+  });
+
   describe("the test room against the real room", () => {
     /** A room the same commands go to: it answers the HTTP status of each. */
     interface ResultRoom {
