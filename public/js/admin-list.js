@@ -17,6 +17,7 @@ import { pageLife, whileAlive } from "./page.js";
 import "./palette.js";
 import { EMPTY_SLUG_STATE, slugProblem, typeName, typeSlug } from "./slug.js";
 import { startProblem } from "./start-time.js";
+import { wireTemplateBox } from "./template-copy.js";
 
 /**
  * Every request of this page. Once nav.js left the page, a later answer never arrives: it does
@@ -141,6 +142,16 @@ create?.addEventListener("submit", async (event) => {
   }
   void navigate(withLang(`/admin/t/${slug}?step=settings`));
 });
+
+/** "Als Vorlage verwenden" on each tournament: the copy opens in its settings step. */
+for (const box of document.querySelectorAll(".template-copy")) {
+  const slug = box.dataset.slug;
+  wireTemplateBox(box, {
+    source: { name: box.dataset.name ?? "" },
+    send: (body) => api(`/api/v1/admin/tournaments/${slug}/copy`, body),
+    open: (copy) => void navigate(withLang(`/admin/t/${copy}?step=settings`)),
+  });
+}
 
 const invite = document.querySelector('form[data-form="invite"]');
 invite?.addEventListener("submit", async (event) => {

@@ -34,13 +34,14 @@ import { helperLinkUrl, isLinkActive } from "./helper-view.js";
 import { penaltiesAllowed } from "./match-rules.js";
 import { problemsState } from "./publish-problems.js";
 import { connectShared } from "./live-pool.js";
-import "./nav.js";
+import { navigate } from "./nav.js";
 import { onLeave, pageLife, whileAlive } from "./page.js";
 import "./palette.js";
 import { markDataReady, markRouteStart } from "./vitals.js";
 import { addTeams, nameTaken, teamLabel } from "./team-list.js";
 import { createRenamer } from "./team-rename.js";
 import { bindTeamRow, showStoredTeam } from "./team-row.js";
+import { wireTemplateBox } from "./template-copy.js";
 import { toast } from "./toast.js";
 import {
   FIELD_NOUNS,
@@ -463,7 +464,25 @@ function renderSettings() {
     render();
     notice(t.common.saved, "ok");
   });
-  return form;
+  return [form, templateBox()];
+}
+
+/**
+ * "Als Vorlage verwenden": a new tournament as a copy of this one. It stands below the settings
+ * form, outside it, so a copy never saves the settings and a save never copies.
+ */
+function templateBox() {
+  const box = h(
+    "details",
+    { class: "template-copy" },
+    h("summary", { class: "button ghost", text: t.admin.templateButton }),
+  );
+  wireTemplateBox(box, {
+    source: { name: snap.tournament.name },
+    send: (body) => api(`${base}/copy`, body),
+    open: (slug) => void navigate(withLang(`/admin/t/${slug}?step=settings`)),
+  });
+  return box;
 }
 
 /** The choice of the word for a playing area: Feld, Tisch or Platz. */

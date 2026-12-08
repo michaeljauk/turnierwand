@@ -268,6 +268,7 @@ The `oidc/*` routes answer 404 while OIDC is off.
 | POST   | `/admin/tournaments`                | create: `{ slug, name, date, venue?, settings }`                     |
 | GET    | `/admin/tournaments/:slug/state`    | admin snapshot                                                       |
 | POST   | `/admin/tournaments/:slug/commands` | run one command                                                      |
+| POST   | `/admin/tournaments/:slug/copy`     | new tournament from this one: `{ name, date, teams }`, see below     |
 | GET    | `/admin/tournaments/:slug/audit`    | `{ entries }`, newest first; `?before=<seq>&limit=<n>` (at most 100) |
 | GET    | `/admin/tournaments/:slug/ws`       | WebSocket with admin snapshots                                       |
 
@@ -284,6 +285,37 @@ snapshot is `{ "broken": true, "lastGood": <public snapshot>, "version", "visibi
 "issues", "conflicts": [], "helperLinks" }` with an issue `storedStateInvalid`. The public routes
 keep serving the last good snapshot. Result entry and the commands that write D1 answer
 `409 stateInvalid` until an organiser command produces a valid state again.
+
+### Copy a tournament
+
+`POST /admin/tournaments/:slug/copy` creates a new tournament from an existing one of the same org
+("Als Vorlage verwenden"), in one request. Body: `{ name, date, teams }`. `name` is the new name
+(1 to 120 characters after trimming), `date` the new day (`YYYY-MM-DD`), `teams` a boolean.
+
+The new room builds the copy from the source's state with the organiser commands (`setStages`,
+`setTeams`, `setGroups`, `generateGroupSchedule`, the bracket scheduler of `addBracket`, and
+`reorderMatches` when the source's play order was set by hand). It validates the copy like every
+command and stores it only when the copy has no error: a refused copy leaves no tournament and no
+registry row. The source does not change.
+
+| The copy takes                                         | The copy does not take                                   |
+| ------------------------------------------------------ | -------------------------------------------------------- |
+| points, tiebreak order, time zone                      | results, match states, kick-off and whistle times        |
+| stages with match length, break, field count and legs  | rank overrides and shoot-out records                     |
+| groups, teams and the plan (with `teams: true`)        | the lot seed: lots are drawn again                       |
+| venue, `fieldNoun`, `hideRanking`, `showExpectedTimes` | the sponsor                                              |
+|                                                        | helper links, visibility (always `draft`), audit entries |
+
+The start is the source's time of day on the new `date`; every match moves by the same distance.
+With `teams: false` the first group stage keeps its groups without teams and the later stages are
+left out: they are fed by ranks of groups that have no teams yet.
+
+The address name comes from `name` (as on the create form); when it is taken, the server adds the
+first free number (`-2`, `-3`, ...). The answer is the answer of a command for the new tournament,
+version 1, with `data: { slug }`. Errors: `400 badRequest` (name, date or teams missing or wrong),
+`404 notFound` (no tournament of the user's org), `409 stateInvalid` (the source does not load),
+`409 slugTaken` (the address was taken in the same moment; send again), `422` with the code of the
+refused step. Only a signed-in organiser of the source's org can copy; a helper link cannot.
 
 ### Commands
 

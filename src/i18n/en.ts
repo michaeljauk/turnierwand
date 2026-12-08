@@ -295,6 +295,16 @@ export const en = {
       inviteCreate: "Create invite link",
       inviteHint: "The link works once and for 7 days. Send it to one person.",
       allTournaments: "All tournaments",
+      templateButton: "Use as template",
+      templateNamed: "Use as template: {name}",
+      templateTitle: "New tournament from this one",
+      templateHint:
+        "Takes the rules, groups and schedule. No results, helper links or share links. The new tournament starts as a draft.",
+      templateSuffix: "(copy)",
+      templateTeams: "Keep the teams",
+      templateTeamsHint: "Without the tick the groups start empty and the finals are set again.",
+      templateCreate: "Create tournament",
+      templateNameMissing: "The name is missing. Give the new tournament a name.",
     },
     steps: {
       settings: "Settings",

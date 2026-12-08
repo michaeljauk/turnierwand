@@ -2843,6 +2843,36 @@ details.new-tournament > summary::-webkit-details-marker {
   display: none;
 }
 
+/* "Als Vorlage verwenden": a button that opens the copy form below it. */
+details.template-copy {
+  align-self: stretch;
+}
+
+.step > details.template-copy {
+  margin-top: calc(var(--gap) * 2);
+}
+
+details.template-copy > summary {
+  display: inline-flex;
+  list-style: none;
+  cursor: pointer;
+}
+
+details.template-copy > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* One column: three fields read top to bottom, also on a wide settings step. */
+details.template-copy .template-form {
+  margin-top: var(--gap);
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 32rem;
+}
+
+details.template-copy .template-form > .hint {
+  margin: 0 0 14px;
+}
+
 /* The address name of a new tournament: a preview with a link to change it. */
 .slug-field {
   grid-column: 1 / -1;

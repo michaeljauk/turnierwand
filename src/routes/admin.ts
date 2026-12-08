@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
+import { freeSlug, slugFromName } from "../../public/js/slug.js";
 import { randomId } from "../auth/crypto";
 import { readSession, recordSessionSocket, SESSION_COOKIE } from "../auth/session";
 import { type AppEnv, jsonError, readJson, room, roomResponse, upgradeToRoom } from "../http";
@@ -82,6 +83,46 @@ admin.post("/tournaments/:slug/commands", async (c) => {
   );
   return roomResponse(result);
 });
+
+const copyBody = z.object({
+  name: z.string(),
+  date: z.string(),
+  /** False: the groups of the copy start without teams. */
+  teams: z.boolean(),
+});
+
+/**
+ * Creates a new tournament as a copy of this one ("Als Vorlage verwenden"), in one request. The
+ * source room hands out its state; the new room builds the copy from it and stores it only when
+ * it validates. The source does not change.
+ */
+admin.post("/tournaments/:slug/copy", async (c) => {
+  const body = copyBody.safeParse(await readJson(c));
+  if (!body.success) return jsonError(c, 400, "badRequest", z.prettifyError(body.error));
+  const template = await room(c.env, c.get("tournamentId")).templateSource();
+  if ("refused" in template) return roomResponse(template.refused);
+  const base = slugFromName(body.data.name) || c.req.param("slug");
+  const slug = freeSlug(base, await takenSlugs(c.env, base));
+  if (slug === null) return jsonError(c, 409, "slugTaken", `no free address for ${base}`);
+  const user = c.get("user");
+  const tournamentId = randomId();
+  const result = await room(c.env, tournamentId).createCopy(
+    { kind: "admin", userId: user.userId },
+    { ...body.data, tournamentId, orgId: user.orgId, slug },
+    template.source,
+  );
+  return roomResponse(result);
+});
+
+/** The address names that `freeSlug` must skip for `base`: `base` and `base-<n>`. */
+async function takenSlugs(env: Env, base: string): Promise<Set<string>> {
+  const rows = await env.DB.prepare(
+    "SELECT slug FROM tournaments WHERE slug = ?1 OR slug LIKE ?1 || '-%'",
+  )
+    .bind(base)
+    .all<{ slug: string }>();
+  return new Set(rows.results.map((r) => r.slug));
+}
 
 admin.get("/tournaments/:slug/audit", async (c) => {
   const before = Number(c.req.query("before"));

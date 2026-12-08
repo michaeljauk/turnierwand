@@ -279,6 +279,17 @@ export const de: Messages = {
       inviteCreate: "Einladungslink erstellen",
       inviteHint: "Der Link gilt einmal und 7 Tage. Schicke ihn an eine Person.",
       allTournaments: "Alle Turniere",
+      templateButton: "Als Vorlage verwenden",
+      templateNamed: "Als Vorlage verwenden: {name}",
+      templateTitle: "Neues Turnier aus diesem",
+      templateHint:
+        "Übernimmt Regeln, Gruppen und Spielplan. Keine Ergebnisse, Helferlinks oder geteilten Links. Das neue Turnier startet als Entwurf.",
+      templateSuffix: "(Kopie)",
+      templateTeams: "Teams übernehmen",
+      templateTeamsHint:
+        "Ohne Haken starten die Gruppen leer, und die Finalrunde wird neu gewählt.",
+      templateCreate: "Turnier anlegen",
+      templateNameMissing: "Der Name fehlt. Gib dem neuen Turnier einen Namen.",
     },
     steps: {
       settings: "Einstellungen",

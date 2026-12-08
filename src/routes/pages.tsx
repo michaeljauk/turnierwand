@@ -584,6 +584,14 @@ pages.get("/admin", async (c) => {
                 >
                   {t.open}
                 </a>
+                <details class="template-copy" data-slug={r.slug} data-name={r.name}>
+                  <summary
+                    class="button ghost"
+                    aria-label={ctx.f(t.templateNamed, { name: r.name })}
+                  >
+                    {t.templateButton}
+                  </summary>
+                </details>
               </li>
             ))}
           </ul>
