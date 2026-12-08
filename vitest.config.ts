@@ -1,5 +1,6 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { configDefaults, defineConfig } from "vitest/config";
+import { MIGRATIONS_DIR, WRANGLER_CONFIG } from "./test/startup-files";
 
 // The build sets the commit and the asset version (scripts/deploy.sh) at deploy time; tests use
 // fixed values.
@@ -9,11 +10,11 @@ const ASSET_VERSION = '"a1b2c3d4e5f6"';
 const TEST_TIMEOUT = 30_000;
 
 export default defineConfig(async () => {
-  const migrations = await readD1Migrations("./migrations");
+  const migrations = await readD1Migrations(`./${MIGRATIONS_DIR}`);
   return {
     plugins: [
       cloudflareTest({
-        wrangler: { configPath: "./wrangler.jsonc" },
+        wrangler: { configPath: `./${WRANGLER_CONFIG}` },
         miniflare: {
           // Tests reach no real host.
           outboundService() {
@@ -38,6 +39,8 @@ export default defineConfig(async () => {
         "**/migrations/**",
         "**/wrangler.jsonc",
       ],
+      // Hands the rerun triggers of the resolved config to test/rerun-triggers.test.ts.
+      globalSetup: ["./test/global-setup.ts"],
       setupFiles: ["./test/apply-migrations.ts"],
       testTimeout: TEST_TIMEOUT,
       // Property tests have their own config and CI job (`pnpm test:property`).

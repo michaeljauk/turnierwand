@@ -1,36 +1,39 @@
-import { describe, expect, it } from "vitest";
-
-/** The vitest config as text, read by Vite at test time. */
-const [config = ""] = Object.values(
-  import.meta.glob<string>("../vitest.config.ts", {
-    query: "?raw",
-    import: "default",
-    eager: true,
-  }),
-);
+import { env } from "cloudflare:workers";
+import picomatch from "picomatch";
+import { describe, expect, inject, it } from "vitest";
+import { MIGRATIONS_DIR, WRANGLER_CONFIG } from "./startup-files";
 
 /**
- * The paths that the config reads at startup. These are not in the module graph, so `vitest --changed`
- * (the pre-push hook) skips every test when only one of them changes.
- * Limits: the regexes find only the two literal forms below, and a trigger counts as covering a path when
- * the pattern text contains the path's name. It does not evaluate the glob.
+ * `vitest --changed` (the pre-push hook) follows the module graph. The files that the config reads at
+ * startup are not in it, so a change to one of them must match a rerun trigger. The triggers come from
+ * the resolved config (test/global-setup.ts): a trigger that vitest ignores is not in the list.
  */
-const STARTUP_PATH_FORMS = [/readD1Migrations\(\s*"\.\/([^"]+)"/g, /configPath:\s*"\.\/([^"]+)"/g];
+const root = inject("root");
+const triggers = inject("forceRerunTriggers");
 
-const startupPaths = STARTUP_PATH_FORMS.flatMap((form) =>
-  [...config.matchAll(form)].map((match) => match[1] ?? ""),
-);
+/** As vitest matches a changed file, an absolute path, against the triggers. */
+const matcher = triggers.length > 0 ? picomatch(triggers, { dot: true }) : () => false;
+const rerunsEverything = (file: string) => matcher(`${root}/${file}`);
 
-const triggerList = /forceRerunTriggers:\s*\[([^\]]*)\]/.exec(config)?.[1] ?? "";
-const triggers = [...triggerList.matchAll(/"([^"]+)"/g)].map((match) => match[1] ?? "");
+/** The migrations the config read at startup, and the wrangler config. */
+const startupFiles = [
+  ...env.TEST_MIGRATIONS.map(({ name }) => `${MIGRATIONS_DIR}/${name}`),
+  WRANGLER_CONFIG,
+];
+
+/** Other files: a change to one of them runs only the tests whose module graph reaches it. */
+const otherFiles = ["src/tournament-room.ts", "test/room.test.ts", ".husky/pre-push"];
 
 describe("vitest rerun triggers", () => {
-  it("finds the startup paths and the triggers in the config", () => {
-    expect(startupPaths).toEqual(["migrations", "wrangler.jsonc"]);
-    expect(triggers.length).toBeGreaterThan(0);
+  it("reads migrations at startup", () => {
+    expect(env.TEST_MIGRATIONS.length).toBeGreaterThan(0);
   });
 
-  it.each(startupPaths)("reruns every test when %s changes", (path) => {
-    expect(triggers.some((trigger) => trigger.includes(path))).toBe(true);
+  it.each(startupFiles)("reruns every test when %s changes", (file) => {
+    expect(rerunsEverything(file)).toBe(true);
+  });
+
+  it.each(otherFiles)("runs only the affected tests when %s changes", (file) => {
+    expect(rerunsEverything(file)).toBe(false);
   });
 });
