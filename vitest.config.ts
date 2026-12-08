@@ -1,6 +1,6 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { configDefaults, defineConfig } from "vitest/config";
-import { MIGRATIONS_DIR, WRANGLER_CONFIG } from "./test/startup-files";
+import { MIGRATIONS_DIR, WRANGLER_CONFIG } from "./test/startup-files.ts";
 
 // The build sets the commit and the asset version (scripts/deploy.sh) at deploy time; tests use
 // fixed values.
