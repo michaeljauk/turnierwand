@@ -1083,11 +1083,19 @@ input[aria-invalid="true"] {
 }
 
 .move-slots {
+  display: flex;
   flex: 1 1 auto;
-  min-height: 8rem;
-  overflow-y: auto;
+  flex-direction: column;
+  min-height: 0;
   margin: 0 0 var(--s3);
   padding: var(--s1) var(--s2);
+}
+
+/* Only the list scrolls, so its legend stays above it. */
+.move-slot-list {
+  min-height: 6rem;
+  margin-top: var(--s1);
+  overflow-y: auto;
 }
 
 .move-slot {
@@ -1146,6 +1154,15 @@ input[aria-invalid="true"] {
   font-weight: 700;
 }
 
+.move-clash {
+  margin: 0 0 var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--live-line);
+  border-radius: var(--radius-s);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
 .move-changes {
   max-height: 7.5rem;
   overflow-y: auto;
@@ -1177,8 +1194,34 @@ input[aria-invalid="true"] {
     padding: var(--s4) var(--s4) max(var(--s4), env(safe-area-inset-bottom));
   }
 
+  /* Time above the match: "18:12, Tisch 2" needs the full width of a phone line. */
   .move-slot {
-    grid-template-columns: 22px 5.2em minmax(0, 1fr);
+    grid-template-columns: 22px minmax(0, 1fr);
+    grid-template-areas:
+      "radio when"
+      "radio match";
+    row-gap: 0;
+    padding-block: var(--s2);
+  }
+
+  .move-slot input {
+    grid-area: radio;
+  }
+
+  .move-slot-when {
+    grid-area: when;
+  }
+
+  .move-slot-match {
+    grid-area: match;
+  }
+
+  .move-slot-list {
+    min-height: 9rem;
+  }
+
+  .move-changes {
+    max-height: 5rem;
   }
 }
 

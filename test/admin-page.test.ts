@@ -3215,6 +3215,11 @@ describe("schedule step: moving a match", () => {
   }
   const summary = (dialog: FakeNode) =>
     dialog.find((n) => n.attrs.class === "move-summary")[0]?.text();
+  /** The warning about a team twice in one slot, or null while it is hidden. */
+  const clash = (dialog: FakeNode) => {
+    const line = dialog.find((n) => n.attrs.class === "move-clash")[0];
+    return line && !line.hidden ? line.text() : null;
+  };
   const changeLines = (dialog: FakeNode) => dialog.find((n) => n.tag === "li").map((n) => n.text());
   async function confirmMove(page: Page, dialog: FakeNode) {
     await dialog.find((n) => n.tag === "form")[0]?.fire("submit");
@@ -3259,6 +3264,7 @@ describe("schedule step: moving a match", () => {
         "Spiel 5 spielt um 09:12. 1 weiteres Spiel bekommt eine neue Zeit.",
       );
       expect(changeLines(dialog)).toEqual(["Spiel 5: 09:48 → 09:12", "Spiel 2: 09:12 → 09:48"]);
+      expect(clash(dialog)).toBeNull();
       await choose(dialog, "mode", "insert");
       expect(changeLines(dialog)).toEqual([
         "Spiel 5: 09:48 → 09:12",
@@ -3272,8 +3278,9 @@ describe("schedule step: moving a match", () => {
     it("announces the preview in a polite live region", async () => {
       const page = await openAdmin(options(1, 3));
       const dialog = await openSheet(page, 3);
-      const live = dialog.find((n) => n.attrs.class === "move-summary")[0];
-      expect(live?.attrs["aria-live"]).toBe("polite");
+      const live = dialog.find((n) => n.attrs["aria-live"] === "polite");
+      expect(live.map((n) => n.attrs.class)).toEqual(["move-preview"]);
+      expect(live[0]?.find((n) => n.attrs.class === "move-summary")).toHaveLength(1);
     });
 
     it("works from the drawn snapshot: opening the sheet sends no request", async () => {
@@ -3296,6 +3303,12 @@ describe("schedule step: moving a match", () => {
       await choose(dialog, "slot", "1");
       expect(summary(dialog)).toBe(
         "Spiel 8 spielt um 09:00 auf Tisch 2. 1 weiteres Spiel bekommt eine neue Zeit.",
+      );
+      // The swap puts the teams of Spiel 8 into the 09:00 slot and those of Spiel 4 into the
+      // 09:14 slot; both slots hold these teams already.
+      expect(clash(dialog)).toBe(
+        "Achtung: 4 Teams spielen dann zweimal zur selben Zeit: " +
+          "FC Team 3, FC Team 4, FC Team 7, FC Team 8.",
       );
       expect(changeLines(dialog)).toEqual([
         "Spiel 8: 09:12, Tisch 4 → 09:00, Tisch 2",
@@ -3464,6 +3477,12 @@ describe("schedule step: moving a match", () => {
       expect(labels[0]?.text()).toBe("09:00Spiel 1: FC Team 1 gegen FC Team 2 · gespielt");
       expect(radios(dialog, "slot")[0]?.disabled).toBe(false);
     });
+  });
+
+  it("offers no move in a stage with one match", async () => {
+    const page = await openAdmin(options(1, 1));
+    expect(moveButton(page, 1)).toBeUndefined();
+    expect(page.text()).not.toContain("Verschieben");
   });
 
   describe("closing without a move", () => {

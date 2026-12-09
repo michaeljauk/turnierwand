@@ -4,6 +4,7 @@ import {
   DEFAULT_MOVE_MODE,
   moveChanges,
   movedOrder,
+  newClashes,
   placesByMatch,
   stageMatches,
   withOrder,
@@ -163,5 +164,58 @@ describe("the preview and the room agree", () => {
       ),
       { seed: SEED, numRuns: 200 },
     );
+  });
+});
+
+describe("a team twice in one slot", () => {
+  it("is named when a move puts a team into a slot where it plays already", () => {
+    const stage = groupStage({ fields: 2 });
+    // Slot 1: A-B and C-D. Slot 2: A-C and B-D.
+    const pairs = [
+      ["A", "B"],
+      ["C", "D"],
+      ["A", "C"],
+      ["B", "D"],
+    ];
+    const matches = stageMatches(plan(stage, 4), stage.id)
+      .slice(0, 4)
+      .map((m, i) => {
+        const [home = "", away = ""] = pairs[i] ?? [];
+        return {
+          ...m,
+          home: { kind: "team" as const, teamId: home },
+          away: { kind: "team" as const, teamId: away },
+        };
+      });
+    const ids = matches.map((m) => m.id);
+    const second = (matches[2] as Match).scheduledAt;
+    // Swapping A-C and C-D gives slot 1 A-B and A-C, slot 2 C-D and B-D.
+    const order = movedOrder({ order: ids, from: 2, to: 1, mode: "swap" });
+    expect(newClashes({ stage, matches, order })).toEqual([
+      { teamId: "A", scheduledAt: START },
+      { teamId: "D", scheduledAt: second },
+    ]);
+  });
+
+  it("is never named with one field", () => {
+    const stage = groupStage({ fields: 1 });
+    const matches = stageMatches(plan(stage, 5), stage.id);
+    const ids = matches.map((m) => m.id);
+    for (let to = 0; to < ids.length; to++) {
+      const order = movedOrder({ order: ids, from: 4, to, mode: "insert" });
+      expect(newClashes({ stage, matches, order })).toEqual([]);
+    }
+  });
+
+  it("leaves out a clash that the plan had before the move", () => {
+    const stage = groupStage({ fields: 2 });
+    const matches = stageMatches(plan(stage, 4), stage.id);
+    const ids = matches.map((m) => m.id);
+    const clashed = withOrder(
+      { matches },
+      { stage, order: movedOrder({ order: ids, from: 2, to: 1, mode: "swap" }) },
+    ).matches;
+    const again = stageMatches(clashed, stage.id);
+    expect(newClashes({ stage, matches: again, order: again.map((m) => m.id) })).toEqual([]);
   });
 });

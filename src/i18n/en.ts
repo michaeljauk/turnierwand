@@ -521,6 +521,8 @@ export const en = {
       othersChangeOne: "1 more match gets a new time.",
       othersChange: "{n} more matches get a new time.",
       changeLine: "{match}: {from} → {to}",
+      clashesOne: "Careful: {team} then plays twice at {time}.",
+      clashes: "Careful: {n} teams then play twice at the same time: {teams}.",
       confirmMove: "Move",
       moved: "{match} moved, now plays {at}.",
       swapped: "{match} and {other} swapped.",

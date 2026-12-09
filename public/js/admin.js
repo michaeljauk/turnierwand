@@ -1080,6 +1080,7 @@ function renderSchedule() {
   for (const stage of stages) {
     const matches = stageMatches(snap.matches, stage.id);
     const order = matches.map((m) => m.id);
+    const movable = matches.length > 1;
     const title = stage.kind === "group" ? t.common.groupStage : t.finals.stage;
     const conflicts = (snap.conflicts ?? []).filter((c) => order.includes(c.matchId));
     const conflictIds = new Set(conflicts.map((c) => c.matchId));
@@ -1117,7 +1118,8 @@ function renderSchedule() {
         matches.length === 0
           ? h("p", { class: "muted", text: t.schedule.empty })
           : [
-              h("p", { class: "hint", text: t.schedule.moveHint }),
+              // A stage with one match has no other slot to move it to.
+              movable ? h("p", { class: "hint", text: t.schedule.moveHint }) : null,
               h(
                 "div",
                 { class: "table-wrap" },
@@ -1141,11 +1143,13 @@ function renderSchedule() {
                       h("th", { scope: "col", text: t.schedule.home }),
                       h("th", { scope: "col", text: t.schedule.away }),
                       h("th", { scope: "col", text: t.schedule.result }),
-                      h("th", {
-                        scope: "col",
-                        class: "visually-hidden-text",
-                        text: t.schedule.move,
-                      }),
+                      movable
+                        ? h("th", {
+                            scope: "col",
+                            class: "visually-hidden-text",
+                            text: t.schedule.move,
+                          })
+                        : null,
                     ),
                   ),
                   h(
@@ -1188,7 +1192,7 @@ function renderSchedule() {
                           h("td", { text: participantName(snap, m.home) }),
                           h("td", { text: participantName(snap, m.away) }),
                           h("td", {}, scoreText(m), issueList(issues)),
-                          h("td", { class: "row-buttons" }, moveButton),
+                          movable ? h("td", { class: "row-buttons" }, moveButton) : null,
                         ),
                         dropOrder,
                         i,

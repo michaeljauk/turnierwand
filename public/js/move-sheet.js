@@ -7,13 +7,14 @@
 // preview, whose summary sits in a polite live region. Closing gives the focus back to the button
 // that opened the sheet.
 
-import { fmt, h, participantName, t, timeOf } from "./core.js";
+import { fmt, h, participantName, t, teamName, timeOf } from "./core.js";
 import { fieldLabel, fieldNounOf, hasSeveralFields } from "./fields.js";
 import {
   DEFAULT_MOVE_MODE,
   MOVE_MODES,
   moveChanges,
   movedOrder,
+  newClashes,
   placesOf,
   stageMatches,
 } from "./move-plan.js";
@@ -72,7 +73,15 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
   let mode = DEFAULT_MOVE_MODE;
   const after = () => movedOrder({ order, from, to, mode });
 
-  const summary = h("p", { class: "move-summary", role: "status", "aria-live": "polite" });
+  const summary = h("p", { class: "move-summary" });
+  const clashLine = h("p", { class: "move-clash", hidden: true });
+  // One live region for the summary and the warning, so a screen reader hears both at a pick.
+  const preview = h(
+    "div",
+    { class: "move-preview", role: "status", "aria-live": "polite" },
+    summary,
+    clashLine,
+  );
   const changeList = h("ul", { class: "move-changes" });
   const confirm = h("button", { type: "submit", class: "button", text: t.schedule.confirmMove });
 
@@ -81,12 +90,16 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
     confirm.disabled = to < 0;
     if (to < 0) {
       summary.textContent = t.schedule.pickSlot;
+      clashLine.hidden = true;
       changeList.replaceChildren();
       return;
     }
     const changes = moveChanges({ stage, matches, order: after() });
     const moved = changes.find((c) => c.id === match.id);
     const others = changes.length - (moved ? 1 : 0);
+    const clashes = newClashes({ stage, matches, order: after() });
+    clashLine.hidden = clashes.length === 0;
+    clashLine.textContent = clashText(clashes);
     summary.textContent = [
       fmt(t.schedule.movedTo, { match: numberOf(match), at: at(moved?.to ?? places[from]) }),
       others === 0
@@ -108,6 +121,22 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
         ),
       ),
     );
+  }
+
+  /** One warning for every team that the move puts twice into one slot. */
+  function clashText(clashes) {
+    const [first] = clashes;
+    if (!first) return "";
+    if (clashes.length === 1) {
+      return fmt(t.schedule.clashesOne, {
+        team: teamName(snap, first.teamId),
+        time: timeOf(first.scheduledAt),
+      });
+    }
+    return fmt(t.schedule.clashes, {
+      n: clashes.length,
+      teams: clashes.map((clash) => teamName(snap, clash.teamId)).join(", "),
+    });
   }
 
   const slotRadios = matches.map((m, i) => {
@@ -191,7 +220,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
         "fieldset",
         { class: "move-slots" },
         h("legend", { text: t.schedule.slotsLegend }),
-        slotRadios,
+        h("div", { class: "move-slot-list" }, slotRadios),
       ),
       h(
         "div",
@@ -202,7 +231,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
           h("legend", { text: t.schedule.modesLegend }),
           modeRadios,
         ),
-        summary,
+        preview,
         changeList,
         h(
           "div",

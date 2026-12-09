@@ -510,6 +510,8 @@ export const de: Messages = {
       othersChangeOne: "1 weiteres Spiel bekommt eine neue Zeit.",
       othersChange: "{n} weitere Spiele bekommen eine neue Zeit.",
       changeLine: "{match}: {from} → {to}",
+      clashesOne: "Achtung: {team} spielt dann um {time} zweimal.",
+      clashes: "Achtung: {n} Teams spielen dann zweimal zur selben Zeit: {teams}.",
       confirmMove: "Verschieben",
       moved: "{match} verschoben, spielt jetzt {at}.",
       swapped: "{match} und {other} getauscht.",

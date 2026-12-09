@@ -19,6 +19,7 @@ export const DEFAULT_MOVE_MODE = "swap";
  * @typedef {{ id: string, matchMinutes: number, pauseMinutes: number, fields: number }} PlanStage
  * @typedef {{ scheduledAt: string, field: number }} Place
  * @typedef {{ id: string, number: number, from: Place, to: Place }} Change
+ * @typedef {{ kind: string, teamId?: string }} Side One side of a match, as the snapshot names it.
  */
 
 const MINUTE_MS = 60_000;
@@ -152,4 +153,49 @@ export function withOrder(snap, { stage, order }) {
     .map((m) => ({ ...m, ...places.get(m.id) }))
     .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt) || a.number - b.number);
   return { ...snap, matches };
+}
+
+/**
+ * The teams that the new order puts into two matches of one slot, and the plan before did not:
+ * the room reports such a clash as a conflict after the save. Only named teams count; a
+ * placeholder such as "1. Gruppe A" is decided later. With one field a slot holds one match, so
+ * there is never a clash.
+ *
+ * @param {{
+ *   stage: PlanStage,
+ *   matches: readonly (PlanMatch & { home: Side, away: Side })[],
+ *   order: readonly string[],
+ * }} plan `matches` are the matches of the stage.
+ * @returns {{ teamId: string, scheduledAt: string }[]}
+ */
+export function newClashes({ stage, matches, order }) {
+  const before = clashesOf(matches, (m) => m.scheduledAt);
+  const places = placesByMatch({ stage, matches, order });
+  const after = clashesOf(matches, (m) => places.get(m.id)?.scheduledAt ?? m.scheduledAt);
+  return [...after]
+    .filter((key) => !before.has(key))
+    .map((key) => {
+      const [scheduledAt = "", teamId = ""] = key.split("|");
+      return { teamId, scheduledAt };
+    });
+}
+
+/**
+ * "time|team" of every team that plays twice at one time.
+ *
+ * @param {readonly { home: Side, away: Side }[]} matches
+ * @param {(m: any) => string} timeOf
+ */
+function clashesOf(matches, timeOf) {
+  const seen = new Set();
+  const twice = new Set();
+  for (const m of matches) {
+    for (const side of [m.home, m.away]) {
+      if (side.kind !== "team") continue;
+      const key = `${timeOf(m)}|${side.teamId}`;
+      if (seen.has(key)) twice.add(key);
+      seen.add(key);
+    }
+  }
+  return twice;
 }
