@@ -22,6 +22,11 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: "hook@test.invalid",
 };
 
+/** The environment without any GIT_* variable: a GIT_DIR of the caller must not redirect the throwaway repos. */
+function cleanEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+}
+
 let scratch = "";
 let stubDir = "";
 let stubLog = "";
@@ -29,7 +34,7 @@ let stubLog = "";
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-c", "commit.gpgsign=false", ...args], {
     cwd,
-    env: { ...process.env, ...GIT_ENV },
+    env: { ...cleanEnv(), ...GIT_ENV },
     encoding: "utf8",
   }).trim();
 }
@@ -42,7 +47,7 @@ function commit(cwd: string, message: string): string {
 function newRepo(name: string): string {
   const dir = join(scratch, name);
   execFileSync("git", ["init", "--quiet", "--initial-branch=main", dir], {
-    env: { ...process.env, ...GIT_ENV },
+    env: { ...cleanEnv(), ...GIT_ENV },
   });
   return dir;
 }
@@ -54,7 +59,7 @@ function runHook(cwd: string): { status: number | null; stderr: string; pnpmCall
     cwd,
     encoding: "utf8",
     env: {
-      ...process.env,
+      ...cleanEnv(),
       ...GIT_ENV,
       PATH: `${stubDir}${delimiter}${process.env.PATH}`,
       STUB_LOG: stubLog,
@@ -140,5 +145,23 @@ describe.skipIf(!gitAvailable)("pre-push hook", () => {
     expect(result.stderr).toContain("have no common history, run git fetch origin main");
     expect(result.stderr).not.toContain("shallow");
     expect(result.pnpmCalls).toBe("");
+  });
+
+  it("ignores a GIT_DIR of the caller", () => {
+    const callerRepo = join(scratch, "caller.git");
+    execFileSync("git", ["init", "--quiet", "--bare", callerRepo], { env: cleanEnv() });
+    const repo = newRepo("under-caller-git-dir");
+    const base = commit(repo, "first");
+    git(repo, "update-ref", `refs/remotes/${BASE_BRANCH}`, base);
+    commit(repo, "second");
+    process.env.GIT_DIR = callerRepo;
+    try {
+      const result = runHook(repo);
+
+      expect(result.status).toBe(0);
+      expect(result.pnpmCalls).toContain(`--changed ${BASE_BRANCH}`);
+    } finally {
+      delete process.env.GIT_DIR;
+    }
   });
 });

@@ -41,6 +41,7 @@ const otherFiles = [
 
 describe("vitest rerun triggers", () => {
   it("come from the one function that builds the list for the project root", () => {
+    expect(defaults.length).toBeGreaterThan(0);
     expect(triggers).toEqual(forceRerunTriggers({ root, defaults }));
   });
 
@@ -87,6 +88,11 @@ describe("rerun triggers for a project root that holds glob syntax", () => {
   it("does not let a glob character in the root match another folder", () => {
     const matches = picomatch(startupRerunTriggers("/Users/a/a*b"), { dot: true });
     expect(matches(`/Users/a/aXb/${MIGRATIONS_DIR}/1.sql`)).toBe(false);
+  });
+
+  it("does not let a bracket class in the root match the wrangler config of another folder", () => {
+    const matches = picomatch(startupRerunTriggers("/Users/a/[x]"), { dot: true });
+    expect(matches(`/Users/a/x/${WRANGLER_CONFIG}`)).toBe(false);
   });
 
   it("does not let a question mark in the root match another character", () => {
