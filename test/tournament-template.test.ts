@@ -5,7 +5,7 @@ import type { Stage, TournamentState } from "../src/core/types";
 import { validateTournament } from "../src/core/validate";
 import { applyAdminCommand } from "../src/room/commands";
 import { copyStartAt, copyTournament } from "../src/room/template";
-import { freeSlug } from "../public/js/slug.js";
+import { freeSlug, slugCandidates } from "../public/js/slug.js";
 import { call, command, json, setUpCup, signInAs } from "./helpers/api";
 import { adminState, helperCommand, playGroups } from "./helpers/cup";
 import { group, groupStage, settings, state, team } from "./core/fixtures";
@@ -151,6 +151,18 @@ describe("freeSlug", () => {
     expect(freeSlug("cup", new Set(["cup", "cup-2"]))).toBe("cup-3");
     const long = "a".repeat(64);
     expect(freeSlug(long, new Set([long]))).toBe(`${"a".repeat(62)}-2`);
+  });
+
+  it("lists 99 candidates, each within 64 characters and without a hyphen at the end", () => {
+    const candidates = slugCandidates(`${"a".repeat(61)}-b`);
+    expect(candidates).toHaveLength(99);
+    expect(new Set(candidates).size).toBe(99);
+    expect(candidates.every((c) => c.length <= 64 && !c.endsWith("-"))).toBe(true);
+    expect(candidates[1]).toBe(`${"a".repeat(61)}-2`);
+  });
+
+  it("answers null when all 99 candidates are taken", () => {
+    expect(freeSlug("cup", new Set(slugCandidates("cup")))).toBeNull();
   });
 });
 
@@ -299,5 +311,75 @@ describe("POST /admin/tournaments/:slug/copy", () => {
     expect((await copy(other.cookie, "tpl-guard", body)).status).toBe(404);
     // Control: the organiser of the org can.
     expect((await copy(cookie, "tpl-guard", body)).status).toBe(200);
+  });
+});
+
+describe("the address of a copy", () => {
+  // A letter of its own per row, because the rows share one database.
+  const word = (n: number, letter = "a") => letter.repeat(n);
+  // The name of a copy and the addresses of the copies made from it one after the other.
+  // Case table: name length, letters or none, base free (first copy) or taken (later copies).
+  const cases: { row: string; name: string; slugs: string[] }[] = [
+    { row: "short name", name: "Cup", slugs: ["cup", "cup-2"] },
+    {
+      row: "default name of a 41-character source",
+      name: `${word(41)} (Kopie)`,
+      slugs: [`${word(41)}-kopie`, `${word(41)}-kopie-2`],
+    },
+    { row: "48 characters", name: word(48, "b"), slugs: [word(48, "b"), `${word(48, "b")}-2`] },
+    { row: "49 characters", name: word(49, "c"), slugs: [word(49, "c"), `${word(49, "c")}-2`] },
+    {
+      row: "63 characters: the number cuts the base",
+      name: word(63, "d"),
+      slugs: [word(63, "d"), `${word(62, "d")}-2`, `${word(62, "d")}-3`],
+    },
+    {
+      row: "64 characters: the number cuts the base",
+      name: word(64, "e"),
+      slugs: [word(64, "e"), `${word(62, "e")}-2`, `${word(62, "e")}-3`],
+    },
+    {
+      row: "80 characters: cut to 64",
+      name: word(80, "f"),
+      slugs: [word(64, "f"), `${word(62, "f")}-2`, `${word(62, "f")}-3`],
+    },
+  ];
+
+  it.each(cases)("$row", async ({ name, slugs }) => {
+    const { cookie } = await signInAs("organiser");
+    const source = `adr-${slugs[0]?.slice(0, 8)}`;
+    await setUpCup(cookie, source);
+    const made: string[] = [];
+    for (const _ of slugs) {
+      const res = await copy(cookie, source, { name, date: "2028-01-15", teams: true });
+      expect(res.status).toBe(200);
+      made.push((await json<CopyAnswer>(res)).data.slug);
+    }
+    expect(made).toEqual(slugs);
+  });
+
+  it("falls back to the address of the source when the name has no letters or digits", async () => {
+    const { cookie } = await signInAs("organiser");
+    await setUpCup(cookie, "adr-nolet");
+    const made: string[] = [];
+    for (const name of ["!!!", "???"]) {
+      const res = await copy(cookie, "adr-nolet", { name, date: "2028-01-15", teams: true });
+      expect(res.status).toBe(200);
+      made.push((await json<CopyAnswer>(res)).data.slug);
+    }
+    expect(made).toEqual(["adr-nolet-2", "adr-nolet-3"]);
+  });
+
+  it("skips an address that another org holds", async () => {
+    const mine = await signInAs("organiser");
+    await setUpCup(mine.cookie, "adr-mine");
+    const other = await signInAs("organiser");
+    await setUpCup(other.cookie, "shared-name");
+    const res = await copy(mine.cookie, "adr-mine", {
+      name: "Shared Name",
+      date: "2028-01-15",
+      teams: true,
+    });
+    expect((await json<CopyAnswer>(res)).data.slug).toBe("shared-name-2");
   });
 });

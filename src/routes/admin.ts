@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
-import { freeSlug, slugFromName } from "../../public/js/slug.js";
+import { freeSlug, slugCandidates, slugFromName } from "../../public/js/slug.js";
 import { randomId } from "../auth/crypto";
 import { readSession, recordSessionSocket, SESSION_COOKIE } from "../auth/session";
 import { type AppEnv, jsonError, readJson, room, roomResponse, upgradeToRoom } from "../http";
@@ -114,12 +114,12 @@ admin.post("/tournaments/:slug/copy", async (c) => {
   return roomResponse(result);
 });
 
-/** The address names that `freeSlug` must skip for `base`: `base` and `base-<n>`. */
+/** The candidate addresses of `base` that a tournament holds already. */
 async function takenSlugs(env: Env, base: string): Promise<Set<string>> {
   const rows = await env.DB.prepare(
-    "SELECT slug FROM tournaments WHERE slug = ?1 OR slug LIKE ?1 || '-%'",
+    "SELECT slug FROM tournaments WHERE slug IN (SELECT value FROM json_each(?1))",
   )
-    .bind(base)
+    .bind(JSON.stringify(slugCandidates(base)))
     .all<{ slug: string }>();
   return new Set(rows.results.map((r) => r.slug));
 }
