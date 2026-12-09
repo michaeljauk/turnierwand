@@ -14,6 +14,24 @@ const VIEWPORTS = [
 /** The height of one slot row (`.move-slot`, 44 px touch target). */
 const SLOT_ROW_PX = 44;
 
+/**
+ * The share of an element's height that the screen shows without scrolling: no scrolling
+ * ancestor and no screen edge cuts it off. A browser function, as text.
+ */
+const SHOWN_SHARE = `(selector) => {
+  const element = document.querySelector(selector);
+  const box = element.getBoundingClientRect();
+  let top = Math.max(box.top, 0);
+  let bottom = Math.min(box.bottom, window.innerHeight);
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (!/auto|scroll|hidden/.test(getComputedStyle(node).overflowY)) continue;
+    const clip = node.getBoundingClientRect();
+    top = Math.max(top, clip.top);
+    bottom = Math.min(bottom, clip.bottom);
+  }
+  return Math.max(0, bottom - top) / box.height;
+}`;
+
 let browser: Browser | undefined;
 let site: Awaited<ReturnType<typeof startMoveSheetSite>> | undefined;
 beforeAll(async () => {
@@ -47,6 +65,15 @@ describe.each(VIEWPORTS)("move sheet with a long preview at $width px", (viewpor
     const foot = await box(page, ".move-foot");
     expect(slots.y + slots.height).toBeLessThanOrEqual(foot.y + 0.5);
     expect((await box(page, ".move-slot-list")).height).toBeGreaterThanOrEqual(2 * SLOT_ROW_PX);
+  });
+
+  it("shows the whole conflict warning without scrolling while the confirm button is in view", async () => {
+    const page = await openSheet(viewport);
+    const shownShare = (selector: string): Promise<number> =>
+      page.evaluate<number>(`(${SHOWN_SHARE})(${JSON.stringify(selector)})`);
+    expect(await page.locator(".move-clash").textContent()).toMatch(/^Achtung: danach stehen 6/);
+    expect(await shownShare(".move-clash")).toBeGreaterThanOrEqual(0.999);
+    expect(await shownShare(".move-sheet button[type=submit]")).toBeGreaterThanOrEqual(0.999);
   });
 
   it("keeps the confirm button inside the sheet and the sheet inside the screen", async () => {

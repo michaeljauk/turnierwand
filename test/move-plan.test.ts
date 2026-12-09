@@ -2,11 +2,14 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_MOVE_MODE,
+  dropAction,
   keepsPlan,
   moveChanges,
   movedOrder,
   newConflicts,
   placesByMatch,
+  planShape,
+  shapeNote,
   stageMatches,
   teamsTwice,
   withOrder,
@@ -228,6 +231,80 @@ describe("a plan the room changes on any reorder", () => {
     const stage = groupStage({ fields: 2 });
     const matches = stageMatches(plan(stage, 4, "2027-01-09T14:36"), stage.id);
     expect(keepsPlan({ stage, matches })).toBe(true);
+  });
+});
+
+describe("what a move does to the other matches, and what a drop does", () => {
+  /** `count` matches packed by the room's rule on `fields` fields: every slot full but the last. */
+  const packed = (stage: Stage, count: number) => {
+    const generated = plan(groupStage({ fields: 1 }), 6).slice(0, count);
+    return stageMatches(retime(stage, generated, START).matches, stage.id);
+  };
+  const one = groupStage({ fields: 1 });
+  const four = groupStage({ fields: 4 });
+  const two = groupStage({ fields: 2 });
+  /** Three matches on two fields, the last alone on field 2: a hole in its slot. */
+  const holeInLastSlot = () => {
+    const [a, b, c] = packed(two, 3) as [Match, Match, Match];
+    return [a, b, { ...c, field: 2 }];
+  };
+  const cases: [string, Stage, () => Match[], "full" | "gaps" | "retimed"][] = [
+    ["a full plan on one field", one, () => stageMatches(plan(one, 4), one.id), "full"],
+    [
+      "a full plan whose last slot holds fewer matches than fields",
+      four,
+      () => packed(four, 5),
+      "full",
+    ],
+    [
+      "a plan with two free fields in every slot",
+      four,
+      () => stageMatches(plan(four, 5), four.id),
+      "gaps",
+    ],
+    ["a plan whose last slot leaves field 1 free", two, holeInLastSlot, "gaps"],
+    ["a plan made for two fields, with four fields now", four, () => packed(two, 6), "gaps"],
+    [
+      "a full plan, with longer matches now",
+      { ...one, matchMinutes: 20 },
+      () => packed(one, 4),
+      "retimed",
+    ],
+    [
+      "a full plan, with a longer pause now",
+      { ...one, pauseMinutes: 9 },
+      () => packed(one, 4),
+      "retimed",
+    ],
+    ["a plan made for four fields, with two fields now", two, () => packed(four, 6), "retimed"],
+  ];
+
+  it.each(cases)("%s", (_, stage, matchesOf, shape) => {
+    const matches = matchesOf();
+    expect(planShape({ stage, matches })).toBe(shape);
+    // Only a full plan keeps every place when the room gets the same order back.
+    const sameOrder = matches.map((m) => m.id);
+    const kept = [...roomPlaces(stage, matches, sameOrder)].every(([id, place]) => {
+      const m = matches.find((x) => x.id === id);
+      return m?.scheduledAt === place.scheduledAt && m.field === place.field;
+    });
+    expect(kept).toBe(shape === "full");
+  });
+
+  it("names the gap only where a slot has one, and the timing where only that changed", () => {
+    expect([shapeNote("full"), shapeNote("gaps"), shapeNote("retimed")]).toEqual([
+      null,
+      "gapNote",
+      "timingNote",
+    ]);
+  });
+
+  it("saves a drop at once only in a full plan; elsewhere the drop opens the sheet", () => {
+    expect([dropAction("full"), dropAction("gaps"), dropAction("retimed")]).toEqual([
+      "save",
+      "sheet",
+      "sheet",
+    ]);
   });
 });
 

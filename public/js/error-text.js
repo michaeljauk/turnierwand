@@ -83,3 +83,27 @@ function issueLines(issues, ui, { label = NO_LABEL, slots } = {}) {
   }
   return [...lines];
 }
+
+/**
+ * The notice after the room refused an organiser command because the tournament changed since the
+ * version it named (a version conflict, a stale undo). Each says what stays and that the page now
+ * shows the room's state. A move saves at once, so it asks for nothing. A refused undo says that
+ * the undo did not happen and never asks to save again: the row's own undo may have gone through
+ * with an answer that got lost.
+ *
+ * @param {{ command: { type: string }, undo?: boolean }} refused `undo`: the command takes back an
+ *   earlier move of the organiser (an undo of a results row is `type: "undo"`).
+ * @param {{
+ *   errors: { versionConflict: string },
+ *   schedule: { moveConflict: string, undoConflict: string },
+ *   results: { undoConflict: string },
+ * }} ui
+ * @returns {string}
+ */
+export function conflictNotice({ command, undo = false }, ui) {
+  if (command.type === "reorderMatches") {
+    return undo ? ui.schedule.undoConflict : ui.schedule.moveConflict;
+  }
+  if (command.type === "undo") return ui.results.undoConflict;
+  return ui.errors.versionConflict;
+}

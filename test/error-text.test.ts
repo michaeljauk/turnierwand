@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { errorMessage } from "../public/js/error-text.js";
+import { conflictNotice, errorMessage } from "../public/js/error-text.js";
 import { nounSlots } from "../public/js/fields.js";
 import { messagesFor } from "../src/i18n";
 import type { AdminSnapshot } from "../src/room/snapshot";
@@ -119,5 +119,29 @@ describe("refused request about the playing areas", () => {
 
   it("refuses to show a slot that no words fill", () => {
     expect(() => errorMessage({ code: "cannotSchedule" }, de)).toThrow(/words of a playing area/);
+  });
+});
+
+describe("the notice after a conflict on the organiser page", () => {
+  const notice = (type: string, undo?: boolean) =>
+    conflictNotice({ command: { type }, ...(undo === undefined ? {} : { undo }) }, de);
+
+  it.each([
+    ["a move", "reorderMatches", false, de.schedule.moveConflict],
+    ["the undo of a move", "reorderMatches", true, de.schedule.undoConflict],
+    ["the undo of a results row", "undo", undefined, de.results.undoConflict],
+    ["a score", "setScore", undefined, de.errors.versionConflict],
+  ])("words %s", (_, type, undo, text) => {
+    expect(notice(type, undo)).toBe(text);
+  });
+
+  it("says that a refused undo of a move keeps the move", () => {
+    expect(notice("reorderMatches", true)).toMatch(/^Die Verschiebung bleibt: /);
+  });
+
+  it("never asks to save again or to count with +1 and -1 after a refused undo of a row", () => {
+    const text = notice("undo");
+    expect(text).not.toMatch(/\+1|-1|speichere/i);
+    expect(text).not.toBe(de.errors.undoStale);
   });
 });

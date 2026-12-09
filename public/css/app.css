@@ -1046,7 +1046,8 @@ input[aria-invalid="true"] {
 }
 
 /* The sheet that moves a match: a dialog in the middle of a wide screen, a sheet from the bottom on
-   a phone. The slot list scrolls; the choice, the preview and the buttons stay in view below it. */
+   a phone. The slot list and the list of changes scroll; the warning, the summary and the buttons
+   stick to the bottom, so they stay in view also when the whole sheet has to scroll. */
 .move-sheet {
   width: min(600px, calc(100vw - 2 * var(--s4)));
   max-height: min(88vh, 900px);
@@ -1071,7 +1072,8 @@ input[aria-invalid="true"] {
   flex-direction: column;
   width: 100%;
   min-height: 0;
-  padding: var(--s4) var(--s5) var(--s4);
+  padding: var(--s4) var(--s5) 0;
+  overflow-y: auto;
 }
 
 .move-sheet h2 {
@@ -1137,9 +1139,16 @@ input[aria-invalid="true"] {
   min-height: 0;
 }
 
-.move-foot > .move-modes,
-.move-foot > .form-actions {
+.move-foot > .move-modes {
   flex: none;
+}
+
+.move-confirm {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  padding: var(--s2) 0 var(--s4);
+  background: var(--surface);
 }
 
 .move-details {
@@ -1218,7 +1227,11 @@ input[aria-invalid="true"] {
   }
 
   .move-sheet form {
-    padding: var(--s4) var(--s4) max(var(--s4), env(safe-area-inset-bottom));
+    padding: var(--s4) var(--s4) 0;
+  }
+
+  .move-confirm {
+    padding-bottom: max(var(--s4), env(safe-area-inset-bottom));
   }
 
   /* Time above the match: "18:12, Tisch 2" needs the full width of a phone line. */

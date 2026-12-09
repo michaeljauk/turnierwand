@@ -4,9 +4,9 @@ import { conflictKey, scheduleConflicts } from "../public/js/schedule-conflicts.
 import { movedOrder, newConflicts, stageMatches } from "../public/js/move-plan.js";
 import { scheduleConflicts as roomConflicts } from "../src/core/schedule";
 import { addMinutes } from "../src/core/time";
-import type { Stage, TournamentState } from "../src/core/types";
+import type { Match, Stage, TournamentState } from "../src/core/types";
 import { applyAdminCommand } from "../src/room/commands";
-import { settings, state, team } from "./core/fixtures";
+import { ref, settings, state, team } from "./core/fixtures";
 import { SEED } from "./property/support";
 
 const START = "2027-01-09T09:00";
@@ -168,5 +168,57 @@ describe("the page's schedule check", () => {
     ]);
     expect(roomConflicts(before)).toEqual([]);
     expect(warned).toEqual(plain(roomConflicts(after)));
+  });
+});
+
+describe("the key of a conflict", () => {
+  it.each([
+    ["participantOverlap", "m2", "m1", "participantOverlap|m1|m2"],
+    ["participantOverlap", "m1", "m2", "participantOverlap|m1|m2"],
+    ["fieldOverlap", "m9", "m10", "fieldOverlap|m10|m9"],
+    ["fieldOverlap", "m10", "m9", "fieldOverlap|m10|m9"],
+    ["sourceNotFinished", "m3", "m1", "sourceNotFinished|m3|m1"],
+    ["sourceNotFinished", "m1", "m3", "sourceNotFinished|m1|m3"],
+  ])("of %s between %s and %s is %s", (kind, matchId, detail, key) => {
+    expect(conflictKey({ kind, matchId, detail } as Parameters<typeof conflictKey>[0])).toBe(key);
+  });
+
+  it("finds no new conflict when a move only changes which of two overlapping matches starts first", () => {
+    const timing = { kind: "group" as const, matchMinutes: 10, pauseMinutes: 2, fields: 1 };
+    const stages: Stage[] = [
+      { id: "groups", order: 1, ...timing },
+      { id: "late", order: 2, ...timing },
+    ];
+    const match = (id: string, stageId: string, at: number, home: string, away: string): Match => ({
+      id,
+      number: Number(id.slice(1)),
+      stageId,
+      groupId: stageId,
+      round: 1,
+      field: 1,
+      scheduledAt: addMinutes(START, at),
+      status: "scheduled",
+      home: ref(home),
+      away: ref(away),
+      score: null,
+      penalties: null,
+    });
+    // m3 of the other stage starts at 09:06 and shares team A with m1, which plays first.
+    const matches = [
+      match("m1", "groups", 0, "A", "B"),
+      match("m2", "groups", 12, "C", "D"),
+      match("m3", "late", 6, "A", "E"),
+    ];
+    const before = state({ stages, matches, teams: "ABCDE".split("").map(team) });
+    const order = ["m2", "m1"];
+    const after = apply(before, { type: "reorderMatches", stageId: "groups", order });
+    const overlap = (s: TournamentState) =>
+      roomConflicts(s)
+        .filter((c) => c.kind === "participantOverlap")
+        .map((c) => [c.matchId, c.detail]);
+    // The room lists the same overlap before and after, with its two matches the other way round.
+    expect(overlap(before)).toEqual([["m3", "m1"]]);
+    expect(overlap(after)).toEqual([["m1", "m3"]]);
+    expect(newConflicts({ state: before, stage: stages[0] as Stage, order })).toEqual([]);
   });
 });

@@ -12,6 +12,7 @@ import { adoptAnswer } from "./adopt-answer.js";
  *   reload?: boolean,
  *   expectedVersion?: number,
  *   onStatus?: (status: number) => void,
+ *   undo?: boolean,
  * }} SendOptions
  */
 
@@ -31,7 +32,7 @@ const CONFLICTS = new Set(["versionConflict", "undoStale"]);
  *   settle?: (body: Body | null) => Promise<void>,
  *   showReloaded: () => void,
  *   showSaved: () => void,
- *   showConflict: (command: object) => void,
+ *   showConflict: (command: object, options: SendOptions) => void,
  *   showProblem: (body: Body | null) => void,
  * }} deps
  */
@@ -55,7 +56,8 @@ export function createSender({
    * `options.expectedVersion` replaces the current version: for a command that undoes an earlier
    * one, and for a command of a results row that builds on an older state (`planSend`).
    * After a conflict (`CONFLICTS`) it takes the state the answer carries and calls `showConflict`
-   * with the refused command, so the page can keep what the organiser typed. `options.onStatus`
+   * with the refused command and the options, so the page can keep what the organiser typed and
+   * word the notice; `options.undo` marks a command that takes back an earlier one. `options.onStatus`
    * hears the HTTP status of the answer (0 for none) before anything else happens with it, so a
    * results row can tell whether the room took its command (`undoNamedAfter`).
    *
@@ -78,7 +80,7 @@ export function createSender({
     }
     if (res.status === 409 && CONFLICTS.has(res.body?.code ?? "")) {
       await settle(res.body);
-      showConflict(command);
+      showConflict(command, options);
       return null;
     }
     showProblem(res.body);

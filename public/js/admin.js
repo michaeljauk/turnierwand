@@ -28,7 +28,7 @@ import { activityLine } from "./activity.js";
 import { createReload, takeNewerSnapshot } from "./adopt-answer.js";
 import { createSender } from "./command-sender.js";
 import { finishCommands } from "./finish-score.js";
-import { issueItems } from "./error-text.js";
+import { conflictNotice, issueItems } from "./error-text.js";
 import { onEveryMinute, timingOf } from "./forecast.js";
 import { helperLinkUrl, isLinkActive } from "./helper-view.js";
 import { penaltiesAllowed } from "./match-rules.js";
@@ -45,8 +45,8 @@ import { wireTemplateBox } from "./template-copy.js";
 import { toast } from "./toast.js";
 import { conflictText } from "./conflict-text.js";
 import { createMover } from "./match-move.js";
-import { keepsPlan, stageMatches, withOrder } from "./move-plan.js";
-import { moveToast, openMoveSheet } from "./move-sheet.js";
+import { dropAction, planShape, stageMatches, withOrder } from "./move-plan.js";
+import { moveNote, moveToast, openMoveSheet } from "./move-sheet.js";
 import {
   FIELD_NOUNS,
   fieldLabel,
@@ -181,12 +181,11 @@ const send = createSender({
   },
   showReloaded: showLiveChange,
   showSaved: () => notice(t.common.saved, "ok"),
-  showConflict: (command) => {
+  showConflict: (command, { undo }) => {
     draft = {};
     redrawKeepingRow(command.matchId);
     checkNotices += 1;
-    // A move saves at once, so there is nothing to save again: the page shows the room's plan.
-    notice(command.type === "reorderMatches" ? t.schedule.moveConflict : t.errors.versionConflict);
+    notice(conflictNotice({ command, undo }, t));
   },
   showProblem: (body) => {
     checkNotices += 1;
@@ -1064,18 +1063,38 @@ function renderSchedule() {
   const stages = [...snap.state.stages].sort((a, b) => a.order - b.order);
   // Every move names the version this view shows (`moveMatch`).
   const drawn = snap;
+  // The stages have no names: the first group stage is the group stage, every later one (also a
+  // further group round) is the final round, as the finals step calls it.
+  const firstStage = groupStage();
   for (const stage of stages) {
     const matches = stageMatches(snap.matches, stage.id);
     const order = matches.map((m) => m.id);
     const movable = matches.length > 1;
-    const title = stage.kind === "group" ? t.common.groupStage : t.finals.stage;
+    const title = stage.id === firstStage?.id ? t.common.groupStage : t.finals.stage;
     const conflicts = (snap.conflicts ?? []).filter((c) => order.includes(c.matchId));
     const conflictIds = new Set(conflicts.map((c) => c.matchId));
-    // A drop changes this copy (`draggable`), then saves it at once.
+    const note = movable ? moveNote({ snap: drawn, stage }) : null;
+    /** Opens the move sheet of a match; a drop opens it with the dropped slot picked. */
+    const openSheet = (match, pick) =>
+      openMoveSheet({
+        snap: drawn,
+        stage,
+        match,
+        pick,
+        returnFocus: () => focusMoveButton(match.id),
+        onConfirm: (move) => moveMatch({ stageId: stage.id, version: drawn.version, ...move }),
+      });
+    // A drop changes this copy (`draggable`). A full plan saves it at once; any other plan opens
+    // the sheet and keeps the drawn order (`dropAction`).
     const dropOrder = [...order];
     const onDrop = (to) => () => {
       const after = [...dropOrder];
       const moved = matches.find((m) => m.id === after[to]);
+      if (dropAction(planShape({ stage, matches })) === "sheet") {
+        dropOrder.splice(0, dropOrder.length, ...order);
+        openSheet(moved, { to, mode: "insert" });
+        return;
+      }
       void moveMatch({
         stageId: stage.id,
         before: order,
@@ -1104,10 +1123,8 @@ function renderSchedule() {
           : [
               // A stage with one match has no other slot to move it to.
               movable ? h("p", { class: "hint", text: t.schedule.moveHint }) : null,
-              // A drag saves at once, so the note stands here and not only in the sheet.
-              movable && !keepsPlan({ stage, matches })
-                ? h("p", { class: "hint move-gap", text: t.schedule.gapNote })
-                : null,
+              // The note stands above the table too, so it shows before the organiser drags.
+              note === null ? null : h("p", { class: "hint move-gap", text: note }),
               h(
                 "div",
                 { class: "table-wrap" },
@@ -1150,15 +1167,7 @@ function renderSchedule() {
                         class: "button ghost move-open",
                         text: t.schedule.move,
                         "aria-label": fmt(t.schedule.moveLabel, { n: m.number }),
-                        onClick: () =>
-                          openMoveSheet({
-                            snap: drawn,
-                            stage,
-                            match: m,
-                            returnFocus: () => focusMoveButton(m.id),
-                            onConfirm: (move) =>
-                              moveMatch({ stageId: stage.id, version: drawn.version, ...move }),
-                          }),
+                        onClick: () => openSheet(m),
                       });
                       return draggable(
                         h(
@@ -1711,12 +1720,12 @@ const rowGuard = createRowGuard({
  * The entry a failed undo of each results row named, by match id (`undoNamedAfter`). It lives as
  * long as the page: a reload draws the room's state, and the room refuses a stale name anyway.
  */
-const undoNamed = new Map();
+const failedUndoByMatch = new Map();
 
 /** Keeps or ends what a results row remembers of a failed undo. */
 function rememberUndo(matchId, entryVersion) {
-  if (entryVersion === null) undoNamed.delete(matchId);
-  else undoNamed.set(matchId, entryVersion);
+  if (entryVersion === null) failedUndoByMatch.delete(matchId);
+  else failedUndoByMatch.set(matchId, entryVersion);
 }
 
 /**
@@ -1729,7 +1738,10 @@ const rowAction = (matchId, commands) => () => {
   const planned = commands();
   if (planned === null) return Promise.resolve("ignored");
   return rowGuard.run(matchId, planned, (list, chain) =>
-    sendFromRow(list, chain ?? startChain(seenVersionOf(matchId), undoNamed.get(matchId) ?? null)),
+    sendFromRow(
+      list,
+      chain ?? startChain(seenVersionOf(matchId), failedUndoByMatch.get(matchId) ?? null),
+    ),
   );
 };
 

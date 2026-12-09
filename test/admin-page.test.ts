@@ -1770,7 +1770,12 @@ describe("Abpfiff of a results row with a typed score", () => {
         ["undo", 11],
       ]);
       expect(page.room.matches[0]).toMatchObject({ score: { home: 2, away: 2 } });
-      expect(page.notice()).toContain(CONFLICT);
+      // A refused undo says so in its own words: it neither counts with +1 and -1 like the
+      // helper page nor asks to save again, because the row's own undo may have gone through.
+      expect(page.notice()).toBe(
+        "Rückgängig ging nicht: es gibt inzwischen einen neueren Eintrag. " +
+          "Die Zeile zeigt jetzt den aktuellen Stand.",
+      );
       expect(shown(page)).toEqual(["2", "2"]);
     });
   });
@@ -1960,6 +1965,9 @@ describe("a results row against the real room behind the Worker", () => {
   type Hook = ((command: Sent) => Promise<void> | void) | null;
   type Failure = "before" | "after" | "400" | null;
   const CONFLICT = "Jemand hat das Turnier inzwischen geändert.";
+  /** The notice after the room refused an undo of the row: no helper words, no "save again". */
+  const UNDO_CONFLICT = "Rückgängig ging nicht: es gibt inzwischen einen neueren Eintrag.";
+  const isConflict = (n: string) => n.includes(CONFLICT) || n.includes(UNDO_CONFLICT);
 
   /**
    * The organiser page on a cup with two live group matches in a room behind the real Worker,
@@ -2432,7 +2440,7 @@ describe("a results row against the real room behind the Worker", () => {
       p.notices.length = 0;
       await p.click("Rückgängig");
       expect(p.sent.filter((c) => c.type === "undo").map((c) => c.entryVersion)).toEqual([saved]);
-      expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(answer === "409");
+      expect(p.notices.some((n) => n.includes(UNDO_CONFLICT))).toBe(answer === "409");
       if (answer === "200") {
         expect(await p.score()).toEqual({ home: 0, away: liveDuring ? 1 : 0 });
         expect(p.shown()).toEqual(["0", liveDuring ? "1" : "0"]);
@@ -2450,7 +2458,7 @@ describe("a results row against the real room behind the Worker", () => {
       await p.click("Rückgängig");
       const conflictFirst = answer === "409";
       expect(await p.score()).toEqual({ home: 2, away: conflictFirst ? 1 : 2 });
-      expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(!conflictFirst);
+      expect(p.notices.some((n) => n.includes(UNDO_CONFLICT))).toBe(!conflictFirst);
       expect(p.sent.filter((c) => c.type === "undo").map((c) => c.entryVersion)).toEqual([
         saved,
         conflictFirst ? p.v0 + 2 : saved,
@@ -2504,7 +2512,7 @@ describe("a results row against the real room behind the Worker", () => {
     };
     p.notices.length = 0;
     await p.click("Rückgängig");
-    expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(false);
+    expect(p.notices.some(isConflict)).toBe(false);
     expect(p.notice()).not.toBe("Gespeichert.");
     p.hooks.before = p.hooks.after = p.hooks.fail = null;
     return { p, saved };
@@ -2529,7 +2537,7 @@ describe("a results row against the real room behind the Worker", () => {
       const end = takesSaved ? { home: 0, away: 0 } : roomAfterFirst;
       expect(await p.score()).toEqual(end);
       expect(await p.status()).toBe("live");
-      expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(!takesSaved);
+      expect(p.notices.some((n) => n.includes(UNDO_CONFLICT))).toBe(!takesSaved);
       expect(p.shown()).toEqual([String(end.home), String(end.away)]);
       if (takesSaved) expect(p.notice()).toBe("Gespeichert.");
       expect(p.sent.filter((c) => c.type === "undo").map((c) => c.entryVersion)).toEqual([
@@ -2542,7 +2550,7 @@ describe("a results row against the real room behind the Worker", () => {
       p.notices.length = 0;
       await p.click("Rückgängig");
       expect(await p.score()).toEqual({ ...end, away: end.away - 1 });
-      expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(false);
+      expect(p.notices.some(isConflict)).toBe(false);
       expect(p.notice()).toBe("Gespeichert.");
     },
   );
@@ -2560,7 +2568,7 @@ describe("a results row against the real room behind the Worker", () => {
       saved + 1,
     ]);
     expect(await p.status()).toBe("scheduled");
-    expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(false);
+    expect(p.notices.some(isConflict)).toBe(false);
   });
 
   it("forgets a failed undo when another command of the row goes out", async () => {
@@ -2576,7 +2584,7 @@ describe("a results row against the real room behind the Worker", () => {
       saved + 2,
     ]);
     expect(await p.score()).toEqual({ home: 2, away: 2 });
-    expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(false);
+    expect(p.notices.some(isConflict)).toBe(false);
     expect(p.notice()).toBe("Gespeichert.");
   });
 });
@@ -3144,8 +3152,13 @@ describe("two results rows against the real room behind the Worker, in random or
 });
 
 describe("schedule step: moving a match", () => {
-  const CONFLICT = (JSON.parse(uiCatalogJson("de")) as { schedule: { moveConflict: string } })
-    .schedule.moveConflict;
+  const SCHEDULE = (
+    JSON.parse(uiCatalogJson("de")) as {
+      schedule: { moveConflict: string; undoConflict: string; gapNote: string; timingNote: string };
+    }
+  ).schedule;
+  const CONFLICT = SCHEDULE.moveConflict;
+  const UNDO_CONFLICT = SCHEDULE.undoConflict;
   const FIELD_LABEL = /\b(Feld|Tisch|Platz)\s+\d/;
   const stage = (fields: number) => ({
     id: "groups",
@@ -3463,7 +3476,11 @@ describe("schedule step: moving a match", () => {
       await undoButton(page)?.fire("click");
       await settle();
       expect(page.sent.at(-1)?.expectedVersion).toBe(11);
-      expect(page.notice()).toBe(CONFLICT);
+      expect(page.notice()).toBe(UNDO_CONFLICT);
+      expect(page.notice()).toBe(
+        "Die Verschiebung bleibt: jemand hat das Turnier inzwischen geändert. " +
+          "Du siehst jetzt den aktuellen Plan.",
+      );
       expect(roomTimes(page)).toEqual(["4 09:00", "5 09:12", "3 09:24", "1 09:36", "2 09:48"]);
       expect(rows(page)).toEqual(["4 09:00", "5 09:12", "3 09:24", "1 09:36", "2 09:48"]);
     });
@@ -3570,6 +3587,106 @@ describe("schedule step: moving a match", () => {
       ]);
       expect(toastTexts(page)).toEqual(["Spiel 5 verschoben, spielt jetzt um 09:12.Rückgängig"]);
     });
+  });
+
+  /** Drags schedule row `from` onto row `to`, as the browser fires it. */
+  async function drag(page: View, from: number, to: number) {
+    const sortable = () =>
+      page.step.find((n) => n.tag === "tr" && n.classes().includes("sortable"));
+    const data = new Map<string, string>();
+    const transfer = {
+      get types() {
+        return [...data.keys()];
+      },
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+      effectAllowed: "",
+    };
+    await sortable()[from]?.fire("dragstart", { dataTransfer: transfer });
+    await sortable()[to]?.fire("drop", { dataTransfer: transfer });
+    await settle();
+  }
+  const picked = (dialog: FakeNode, name: string) =>
+    radios(dialog, name)
+      .filter((r) => r.checked)
+      .map((r) => r.value);
+
+  describe("a drop in a plan whose moves change other matches", () => {
+    // Eight matches, two per slot on four fields: two fields stay free in every slot.
+    const gaps = () => options(4, 8, { matches: plan(2, 8) });
+    // Five full slots on one field, planned with 12 minutes per slot; the pause is longer now.
+    const timing = () => options(1, 5, { stages: [{ ...stage(1), pauseMinutes: 5 }] });
+
+    it("opens the sheet with the dropped slot picked as an insert and saves nothing yet", async () => {
+      const page = await openAdmin(gaps());
+      await drag(page, 7, 1);
+      const dialog = sheet(page);
+      expect(dialog?.find((n) => n.tag === "h2")[0]?.text()).toBe("Spiel 8 verschieben");
+      expect(picked(dialog!, "slot")).toEqual(["1"]);
+      expect(picked(dialog!, "mode")).toEqual(["insert"]);
+      expect(FakeNode.focused).toBe(radios(dialog!, "slot")[1]);
+      expect(summary(dialog!)).toMatch(/^Spiel 8 spielt um 09:00 auf Feld 2\. \d+ weitere Spiele/);
+      expect(changeLines(dialog!).length).toBeGreaterThan(2);
+      expect(gapNote(dialog!)).toEqual([SCHEDULE.gapNote]);
+      expect(page.sent).toEqual([]);
+      expect(rows(page)).toEqual(plan(2, 8).map((m) => `${m.number} ${m.scheduledAt.slice(11)}`));
+    });
+
+    it("saves the dropped order only at the confirm, and offers no undo", async () => {
+      const page = await openAdmin(gaps());
+      await drag(page, 7, 1);
+      await confirmMove(page, sheet(page)!);
+      expect(page.sent.map((c) => c.order)).toEqual([
+        ["m1", "m8", "m2", "m3", "m4", "m5", "m6", "m7"],
+      ]);
+      expect(undoButton(page)).toBeUndefined();
+    });
+
+    it("keeps the drawn order after a cancelled drop, so the next drop moves the dragged match", async () => {
+      const page = await openAdmin(gaps());
+      await drag(page, 7, 1);
+      await sheet(page)!
+        .find((n) => n.tag === "button" && n.text() === "Abbrechen")[0]
+        ?.fire("click");
+      expect(page.sent).toEqual([]);
+      await drag(page, 6, 2);
+      const dialog = sheet(page)!;
+      expect(dialog.find((n) => n.tag === "h2")[0]?.text()).toBe("Spiel 7 verschieben");
+      await confirmMove(page, dialog);
+      expect(page.sent.map((c) => c.order)).toEqual([
+        ["m1", "m2", "m7", "m3", "m4", "m5", "m6", "m8"],
+      ]);
+    });
+
+    it("opens the sheet with the timing note when only the timing changed after the plan", async () => {
+      const page = await openAdmin(timing());
+      const note =
+        "Spielzeit, Pause oder Felder dieser Phase haben sich nach dem Spielplan geändert. " +
+        "Beim Verschieben bekommen alle Spiele dieser Phase Zeiten nach der neuen Einstellung, " +
+        "auch Spiele, die du nicht verschiebst. Das lässt sich nicht rückgängig machen.";
+      expect(gapNote(page.step)).toEqual([note]);
+      await drag(page, 4, 1);
+      expect(gapNote(sheet(page)!)).toEqual([note]);
+      expect(page.sent).toEqual([]);
+    });
+
+    it("names no gap and no timing in a full plan, where a drop saves at once", async () => {
+      const page = await openAdmin(options(1, 5));
+      expect(gapNote(page.step)).toEqual([]);
+      await drag(page, 4, 1);
+      expect(sheet(page)).toBeUndefined();
+      expect(page.sent).toHaveLength(1);
+    });
+  });
+
+  it("calls a further group round after the group stage the final round", async () => {
+    const page = await openAdmin(
+      options(1, 3, { stages: [stage(1), { ...stage(1), id: "round2", order: 2 }] }),
+    );
+    expect(page.step.find((n) => n.tag === "h3").map((n) => n.text())).toEqual([
+      "Gruppenphase",
+      "Finalphase",
+    ]);
   });
 
   describe("against the real room, in a full plan and in a plan with gaps", () => {
@@ -3714,23 +3831,6 @@ describe("schedule step: moving a match", () => {
       return { preview, toast: toastTexts(page)[0] };
     }
 
-    async function drag(page: View, from: number, to: number) {
-      const sortable = () =>
-        page.step.find((n) => n.tag === "tr" && n.classes().includes("sortable"));
-      const data = new Map<string, string>();
-      const transfer = {
-        get types() {
-          return [...data.keys()];
-        },
-        setData: (type: string, value: string) => data.set(type, value),
-        getData: (type: string) => data.get(type) ?? "",
-        effectAllowed: "",
-      };
-      await sortable()[from]?.fire("dragstart", { dataTransfer: transfer });
-      await sortable()[to]?.fire("drop", { dataTransfer: transfer });
-      await settle();
-    }
-
     describe("a full plan", () => {
       it("lists each slot with the time of the match there now and says nothing about gaps", async () => {
         const page = await openRealPlan("full");
@@ -3772,6 +3872,18 @@ describe("schedule step: moving a match", () => {
         await drag(page, 5, 1);
         expect((await page.places()).get("Spiel 6")).toBe("10:12");
         expect(toastTexts(page)).toEqual(["Spiel 6 verschoben, spielt jetzt um 10:12.Rückgängig"]);
+      });
+
+      it("drags and undoes: the room has every time and field of before again", async () => {
+        const page = await openRealPlan("full");
+        const before = await page.places();
+        await drag(page, 5, 1);
+        expect(await page.places()).not.toEqual(before);
+        await undoButton(page)?.fire("click");
+        await settle();
+        expect(page.sent.map((c) => c.type)).toEqual(["reorderMatches", "reorderMatches"]);
+        expect(await page.places()).toEqual(before);
+        expect(toastTexts(page)).toEqual(["Verschiebung zurückgenommen."]);
       });
 
       it("undoes: the room has every time and field of before again", async () => {
@@ -3839,11 +3951,17 @@ describe("schedule step: moving a match", () => {
         expect(undoButton(page)).toBeUndefined();
       });
 
-      it("drags: the toast says how many matches the room retimed and offers no undo", async () => {
+      it("drags: the sheet previews what the room retimes, and the toast offers no undo", async () => {
         const page = await openRealPlan("gaps");
         const before = await page.places();
         await drag(page, 9, 0);
+        expect(page.sent).toEqual([]);
+        const dialog = sheet(page)!;
+        const preview = changeLines(dialog).sort();
+        expect(clash(dialog)).toMatch(/^Achtung: danach /);
+        await confirmMove(page, dialog);
         const changed = changedIn(before, await page.places());
+        expect(preview).toEqual(changed);
         expect(toastTexts(page)).toEqual([
           "Spiel 10 verschoben, spielt jetzt um 10:00 auf Feld 1. " +
             `${changed.length - 1} weitere Spiele haben jetzt eine neue Zeit.`,

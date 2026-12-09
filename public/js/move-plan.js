@@ -155,6 +155,66 @@ export const keepsPlan = ({ stage, matches }) =>
   moveChanges({ stage, matches, order: matches.map((m) => m.id) }).length === 0;
 
 /**
+ * True when a slot of the plan leaves a field free that the room fills on a reorder: a slot that
+ * does not use fields 1 to n without a hole, or a slot before the last one with fewer matches than
+ * the stage has fields. The last slot may hold fewer matches, as the room plans it too.
+ *
+ * @param {{ stage: PlanStage, matches: readonly PlanMatch[] }} plan `matches` are the matches of
+ *   the stage.
+ */
+function hasGap({ stage, matches }) {
+  /** @type {Map<string, number[]>} */
+  const fieldsBySlot = new Map();
+  for (const m of matches) {
+    fieldsBySlot.set(m.scheduledAt, [...(fieldsBySlot.get(m.scheduledAt) ?? []), m.field]);
+  }
+  const slots = [...fieldsBySlot.keys()].sort();
+  return slots.some((at, k) => {
+    const fields = (fieldsBySlot.get(at) ?? []).sort((a, b) => a - b);
+    const last = k === slots.length - 1;
+    return fields.some((field, i) => field !== i + 1) || (!last && fields.length < stage.fields);
+  });
+}
+
+/**
+ * What a reorder does to the matches the organiser does not move. `full`: nothing, every match
+ * keeps its time and field, and the old order brings the old plan back (`keepsPlan`). `gaps`: a
+ * slot has a free field (`hasGap`), and the room moves matches up to close it. `retimed`: the
+ * slots are full, but the timing of the stage changed after the plan (match or pause minutes,
+ * fields), and the room gives the matches the times of the new timing. Neither `gaps` nor
+ * `retimed` can be undone by sending the old order.
+ *
+ * @param {{ stage: PlanStage, matches: readonly PlanMatch[] }} plan `matches` are the matches of
+ *   the stage, in play order (`stageMatches`).
+ * @returns {"full" | "gaps" | "retimed"}
+ */
+export function planShape({ stage, matches }) {
+  if (keepsPlan({ stage, matches })) return "full";
+  return hasGap({ stage, matches }) ? "gaps" : "retimed";
+}
+
+/**
+ * The note that tells the organiser before a move what it does to other matches, as a key of the
+ * schedule texts; null for a full plan, where a move changes only the picked matches.
+ *
+ * @param {"full" | "gaps" | "retimed"} shape
+ * @returns {"gapNote" | "timingNote" | null}
+ */
+export const shapeNote = (shape) =>
+  shape === "gaps" ? "gapNote" : shape === "retimed" ? "timingNote" : null;
+
+/**
+ * What a drop of a dragged row does. In a full plan it saves at once, and the toast offers the
+ * undo. Elsewhere the move changes more than the dragged match and has no undo, so the drop opens
+ * the move sheet with the dropped slot picked: the preview and the conflict warning show before
+ * anything is saved.
+ *
+ * @param {"full" | "gaps" | "retimed"} shape
+ * @returns {"save" | "sheet"}
+ */
+export const dropAction = (shape) => (shape === "full" ? "save" : "sheet");
+
+/**
  * The matches of the stage at their new places and the other matches as they are, in the given
  * order, as the room stores them.
  *
