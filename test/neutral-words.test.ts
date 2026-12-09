@@ -207,6 +207,17 @@ describe.each([
   });
 });
 
+describe.each(["de", "en"] as const)("neutral match words against football in %s", (locale) => {
+  const ui = messagesFor(locale).ui;
+
+  it("reads every neutral text different from the football text it replaces", () => {
+    const unchanged = flatten(ui.neutralMatch)
+      .filter(([path, text]) => textAt(ui, path) === text)
+      .map(([path]) => path);
+    expect(unchanged).toEqual([]);
+  });
+});
+
 describe("the finish of a match in English", () => {
   it("is named finish in every neutral text, never end", () => {
     const named = flatten(messagesFor("en").ui.neutralMatch).filter(([, text]) =>

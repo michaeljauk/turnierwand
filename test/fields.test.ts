@@ -171,6 +171,12 @@ describe("catalog with the match texts of a word", () => {
     expect(texts.plan.goals).toBe("Punkte");
   });
 
+  it("reads points and point difference in English for a table", () => {
+    const texts = matchTexts(messagesFor("en").ui, "table");
+    expect(texts.plan.goals).toBe("Points");
+    expect(texts.criteria.goalDifference).toBe("Point difference");
+  });
+
   it("keeps a text that is no match text in the neutral catalog, also deep in a tree", () => {
     for (const locale of ["de", "en"] as const) {
       const ui = messagesFor(locale).ui;
