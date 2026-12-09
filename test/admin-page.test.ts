@@ -3962,6 +3962,8 @@ describe("schedule step: moving a match", () => {
         { fill: "shortLast", slotSizes: [1], holds: false },
         { fill: "shortLast", slotSizes: [3, 3, 1], holds: true },
         { fill: "shortLast", slotSizes: [3, 1, 3], holds: false },
+        { fill: "shortLast", slotSizes: [3, 1, 1], holds: false },
+        { fill: "shortLast", slotSizes: [3, 3, 3], holds: false },
       ])("$fill on $slotSizes holds: $holds", ({ fill, slotSizes, holds }) => {
         expect(slotFillFault(fill, slotSizes, 3) === undefined).toBe(holds);
       });
