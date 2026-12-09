@@ -2060,7 +2060,7 @@ let homeTiming = "";
 function renderHome() {
   const { shown, now, key } = timingOf(snap);
   homeTiming = key;
-  return renderOverview(shown, nav, now);
+  return renderOverview(shown, nav, now, { signIns: page.signIns, origin: location.origin });
 }
 
 function renderStatus() {

@@ -114,6 +114,7 @@ export const MODULE_GRAPH: Readonly<Record<string, readonly string[]>> = {
     "detail/overview.js",
     "detail/overview-model.js",
     "detail/parts.js",
+    "detail/readiness.js",
     "detail/row-dom.js",
     "detail/row-guard.js",
     "detail/row-input.js",

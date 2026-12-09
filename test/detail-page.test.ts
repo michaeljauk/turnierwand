@@ -103,7 +103,7 @@ describe("organiser page frame", () => {
       expect(html).toContain(`href="${assetPath("/css/detail.css")}"`);
       expect(html).toContain('data-slot="detail-nav"');
       expect(html).not.toContain("<nav");
-      expect(pageData(html)).toEqual({ slug: "frame-cup", role: "admin" });
+      expect(pageData(html)).toEqual({ slug: "frame-cup", role: "admin", signIns: 0 });
     }
     const plain = await page("/admin/t/frame-cup", cookie);
     const switched = await page("/admin/t/frame-cup?direction=a", cookie);

@@ -2,5 +2,12 @@
 
 type Navigation = { goTo: (...args: never[]) => unknown };
 
-export function renderOverview(snap: unknown, nav: Navigation, now: string | null): unknown;
+type ReadinessPage = { signIns?: number | null; origin: string };
+
+export function renderOverview(
+  snap: unknown,
+  nav: Navigation,
+  now: string | null,
+  page?: ReadinessPage,
+): unknown;
 export function overviewBack(step: string, nav: Navigation): unknown;

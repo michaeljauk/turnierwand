@@ -3,6 +3,7 @@ import { getCookie } from "hono/cookie";
 import { sha256Hex } from "../auth/crypto";
 import { groupGoverned, inviteNeedsOidc, oidcConfig } from "../auth/oidc";
 import { readSession, recentSignIn, SESSION_COOKIE, type SessionUser } from "../auth/session";
+import { orgSignInCount } from "../auth/sign-ins";
 import { DEFAULT_FIELD_NOUN, fieldWord, matchTexts, nounSlots } from "../../public/js/fields.js";
 import { fieldOf } from "../../public/js/helper-view.js";
 import { type AppEnv, publicOrigin, room } from "../http";
@@ -799,7 +800,10 @@ pages.get("/admin/t/:slug", async (c) => {
     .bind(c.req.param("slug"), user.orgId)
     .first<{ id: string; name: string }>();
   if (!row) return notFound(c, ctx);
-  const snapshot = await room(c.env, row.id).adminSnapshot();
+  const [snapshot, signIns] = await Promise.all([
+    room(c.env, row.id).adminSnapshot(),
+    orgSignInCount(c.env, user.orgId),
+  ]);
   if (snapshot.status !== 200) return notFound(c, ctx);
   const current = resolveStep(c.req.query("step"));
   const slug = c.req.param("slug");
@@ -813,7 +817,8 @@ pages.get("/admin/t/:slug", async (c) => {
       styles={["/css/palette.css", "/css/detail.css"]}
       data={{
         "turnierwand-snapshot": snapshot.body,
-        "turnierwand-page": JSON.stringify({ slug, role: user.role }),
+        // `signIns` feeds the readiness check of the overview (detail/readiness.js).
+        "turnierwand-page": JSON.stringify({ slug, role: user.role, signIns }),
       }}
       langSwitch
       path={pathOf(c)}
