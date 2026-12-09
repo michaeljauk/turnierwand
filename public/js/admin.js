@@ -112,8 +112,11 @@ let draft = {};
 /** The token of a helper link just created. Shown once. */
 let freshLink = null;
 let audit = { entries: [], done: false };
-/** How many times a redraw told the organiser that a typed entry was dropped. */
-let droppedNotices = 0;
+/**
+ * How many notices told the organiser something to check: a typed entry that a redraw dropped, a
+ * conflict, or a refused command. A row's "Gespeichert." never replaces one of them.
+ */
+let checkNotices = 0;
 
 function stepFromUrl() {
   return resolveStep(new URLSearchParams(location.search).get("step"));
@@ -170,9 +173,13 @@ const send = createSender({
   showConflict: (command) => {
     draft = {};
     redrawKeepingRow(command.matchId);
+    checkNotices += 1;
     notice(t.errors.versionConflict);
   },
-  showProblem: (body) => notice(errorText(body, errorOptions())),
+  showProblem: (body) => {
+    checkNotices += 1;
+    notice(errorText(body, errorOptions()));
+  },
 });
 
 /** How a refused request names its subjects and the playing areas of this tournament. */
@@ -1523,6 +1530,7 @@ function scoreInputs(m, key) {
       type: "number",
       min: 0,
       max: 99,
+      autocomplete: "off",
       name: `${key}-home`,
       value: values[`${key}-home`],
       "aria-label": `${t.schedule.home} ${fmt(t.common.matchNumber, { n: m.number })}`,
@@ -1533,6 +1541,7 @@ function scoreInputs(m, key) {
       type: "number",
       min: 0,
       max: 99,
+      autocomplete: "off",
       name: `${key}-away`,
       value: values[`${key}-away`],
       "aria-label": `${t.schedule.away} ${fmt(t.common.matchNumber, { n: m.number })}`,
@@ -1578,12 +1587,12 @@ const offersPenalties = (m) =>
  * only an input event makes a value typed and every other input shows the state the page drew.
  * The organiser may have left the step while a command was on its way: then
  * the page redraws as for a change from outside, which leaves a form step alone. "Gespeichert."
- * comes last and only if no notice about a dropped entry came up meanwhile, because that notice
- * tells the organiser more. Answers the chain after the last command when the room took every
- * command, else null.
+ * comes last and only if no notice to check came up meanwhile (`checkNotices`): a dropped entry,
+ * or a conflict or refusal of another row's command during this run. Answers the chain after the
+ * last command when the room took every command, else null.
  */
 async function sendFromRow(commands, chain) {
-  const droppedBefore = droppedNotices;
+  const noticesBefore = checkNotices;
   let at = chain;
   for (const [sent, command] of commands.entries()) {
     const plan = planSend(at, command);
@@ -1599,7 +1608,7 @@ async function sendFromRow(commands, chain) {
   }
   if (step === "results") redrawKeepingInput();
   else showLiveChange();
-  if (droppedNotices === droppedBefore) notice(t.common.saved, "ok");
+  if (checkNotices === noticesBefore) notice(t.common.saved, "ok");
   return at;
 }
 
@@ -1651,13 +1660,21 @@ const rowAction = (matchId, commands) => () => {
   );
 };
 
-/** The version of the state the organiser saw in a results row (`seenVersion`). */
+/**
+ * The version of the state the organiser saw in a results row (`seenVersion`). It starts from the
+ * version the row was drawn with, not from the version the page holds: the answer to a command of
+ * another row can bring a newer state, and this row shows it only after that row's run ends.
+ */
 function seenVersionOf(matchId) {
   const row = matchRow(matchId);
   const match = snap.matches.find((m) => m.id === matchId);
   if (!row || !match) return snap.version;
   const { over } = readRowInput(row, null);
-  return seenVersion({ over, state: inputValuesOf(match), version: snap.version });
+  return seenVersion({
+    over,
+    state: inputValuesOf(match),
+    version: Number(row.dataset.version),
+  });
 }
 
 function renderResults() {
@@ -2266,7 +2283,7 @@ function redrawKeepingInput() {
     if (kept.dropped) reset.push(snap.matches.find((m) => m.id === id)?.number ?? id);
   }
   if (reset.length > 0) {
-    droppedNotices += 1;
+    checkNotices += 1;
     notice(lostInputNotice({ numbers: reset, locale, texts: t.results.inputReset }));
   }
   if (linked) {

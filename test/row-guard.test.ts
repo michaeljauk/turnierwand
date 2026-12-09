@@ -220,7 +220,6 @@ describe("the version of a command that waits in a row", () => {
   it.each([
     ["Abpfiff", finish],
     ["Anpfiff", start],
-    ["Rückgängig without a name", undo],
   ])("sends a score after %s with the version of the click, without a basis", (_, first) => {
     expect(planSend(chainOf(first), score)).toMatchObject({ expectedVersion: 10 });
     expect(chainOf(first).basis).toBeNull();
@@ -235,7 +234,15 @@ describe("the version of a command that waits in a row", () => {
   it("names the entry of the last answer in an undo, also after an unchecked command", () => {
     expect(planSend(chainOf(finish), undo).command).toEqual({ ...undo, entryVersion: 11 });
     expect(planSend(chainOf(score), undo).command).toEqual({ ...undo, entryVersion: 11 });
-    expect(planSend(startChain(10), undo).command).toEqual(undo);
+  });
+
+  it("names the seen version in the first undo of a run, so the room refuses it after a change", () => {
+    expect(planSend(startChain(10), undo).command).toEqual({ ...undo, entryVersion: 10 });
+  });
+
+  it("sends a score after a first undo with the version of the undo's answer", () => {
+    expect(chainOf(undo).basis).toEqual({ version: 11 });
+    expect(planSend(chainOf(undo), score)).toMatchObject({ expectedVersion: 11 });
   });
 
   it("takes a named undo after a checked answer as checked", () => {
