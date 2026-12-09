@@ -2,7 +2,6 @@
 // Each check is green or names what is missing and the place that fixes it. Pure, so that a test
 // runs it without a page: the snapshot and two page facts in, a list of check results out.
 
-import { planFields } from "../fields.js";
 import { problemsState } from "../publish-problems.js";
 
 /**
@@ -18,7 +17,7 @@ import { problemsState } from "../publish-problems.js";
  * @typedef {{ step: string } | { href: string }} Fix The step of the page, or a page of its own.
  * @typedef {(
  *   | { id: "signIns", ok: boolean, fix: Fix, signIns: number }
- *   | { id: "helpers", ok: boolean, fix: Fix, links: number, fields: number }
+ *   | { id: "helpers", ok: boolean, fix: Fix, links: number }
  *   | { id: "public", ok: boolean, fix: Fix, reason: "draft" | "broken" | null }
  *   | { id: "schedule", ok: boolean, fix: Fix, reason: "missing" | "issues" | null, issues: number }
  *   | { id: "start", ok: boolean, fix: Fix, reason: "unset" | "past" | null, startAt: string }
@@ -50,15 +49,15 @@ function signInsCheck(signIns) {
 }
 
 /**
- * One active helper link per field. The room does not store the field of a link (it is a part of
- * the link's address only), so the check counts links against fields.
+ * At least one active helper link. One "Alle Felder" link serves every field, and the room does
+ * not store the field of a link, so the number of fields does not change the rule. The overview
+ * counts links the same way.
  *
  * @param {ReadinessSnapshot} snap
  */
 function helpersCheck(snap) {
   const links = (snap.helperLinks ?? []).filter((link) => !link.revokedAt).length;
-  const fields = Math.max(planFields({ matches: snap.matches ?? [] }).length, 1);
-  return { id: "helpers", ok: links >= fields, fix: { step: "helpers" }, links, fields };
+  return { id: "helpers", ok: links >= 1, fix: { step: "helpers" }, links };
 }
 
 /**

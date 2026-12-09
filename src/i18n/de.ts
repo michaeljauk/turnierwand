@@ -365,9 +365,7 @@ export const de: Messages = {
       },
       signIns: "Nur eine Anmeldung. Ist das Handy weg, kommt niemand mehr hinein.",
       signInsFix: "Zweiten Passkey anlegen",
-      helpersOneField: "Noch kein Helferlink. Ohne Link trägst nur du Ergebnisse ein.",
-      helpersFields:
-        "Weniger aktive Links als {nouns} ({links} von {fields}). Lege einen Link pro {noun} an.",
+      helpersNone: "Kein aktiver Helferlink. Ohne Link trägst nur du Ergebnisse ein.",
       helpersFix: "Helferlink erstellen",
       draft: "Noch ein Entwurf: Eltern sehen den Plan erst nach dem Veröffentlichen.",
       broken: "Die öffentliche Seite kann den Plan gerade nicht zeigen.",

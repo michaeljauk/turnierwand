@@ -381,9 +381,7 @@ export const en = {
       },
       signIns: "Only one way to sign in. If the phone is lost, nobody can get in.",
       signInsFix: "Add a second passkey",
-      helpersOneField: "No helper link yet. Without one, only you can enter results.",
-      helpersFields:
-        "Fewer active links than {nouns} ({links} of {fields}). Create one link per {noun}.",
+      helpersNone: "No active helper link. Without one, only you can enter results.",
       helpersFix: "Create a helper link",
       draft: "Still a draft: parents see the plan only after you publish it.",
       broken: "The public page cannot show the plan right now.",

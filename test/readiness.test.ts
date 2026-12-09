@@ -66,25 +66,31 @@ describe("readiness checks", () => {
     }
   });
 
-  it("asks for one active helper link with one field", () => {
-    expect(check("helpers", ready())).toMatchObject({ ok: true, links: 1, fields: 1 });
-    const none = { ...ready(), helperLinks: [] };
-    expect(check("helpers", none)).toMatchObject({ ok: false, fix: { step: "helpers" } });
-    const ended = { ...ready(), helperLinks: [{ revokedAt: "2027-01-08T10:00:00Z" }] };
-    expect(check("helpers", ended)).toMatchObject({ ok: false, links: 0 });
-  });
-
-  it("asks for one active helper link per field with several fields", () => {
-    const matches = [1, 2, 3, 4].map((field) => ({ field, status: "scheduled" }));
-    const three = { ...ready(), matches, helperLinks: [{}, {}, {}] };
-    expect(check("helpers", three)).toMatchObject({ ok: false, links: 3, fields: 4 });
-    const four = { ...three, helperLinks: [{}, {}, {}, {}] };
-    expect(check("helpers", four)?.ok).toBe(true);
+  // Fields and active links: one "Alle Felder" link serves every field, and the room does not
+  // store the field of a link. Only a missing active link fails.
+  it.each([
+    { name: "1 field, 0 links", fields: 1, links: [], ok: false },
+    { name: "1 field, 1 link", fields: 1, links: [{}], ok: true },
+    { name: "4 fields, 1 link", fields: 4, links: [{}], ok: true },
+    { name: "4 fields, 0 links", fields: 4, links: [], ok: false },
+    {
+      name: "revoked links only",
+      fields: 4,
+      links: [{ revokedAt: "2027-01-08T10:00:00Z" }, { revokedAt: "2027-01-08T11:00:00Z" }],
+      ok: false,
+    },
+  ])("checks helper links: $name", ({ fields, links, ok }) => {
+    const matches = Array.from({ length: fields }, (_, i) => ({
+      field: i + 1,
+      status: "scheduled",
+    }));
+    const result = check("helpers", { ...ready(), matches, helperLinks: links });
+    expect(result).toMatchObject({ ok, fix: { step: "helpers" } });
   });
 
   it("asks for a link also before the plan has matches", () => {
     const noPlan = { ...ready(), matches: [], helperLinks: [] };
-    expect(check("helpers", noPlan)).toMatchObject({ ok: false, fields: 1 });
+    expect(check("helpers", noPlan)).toMatchObject({ ok: false });
   });
 
   it("asks for a public tournament whose page can show the plan", () => {
@@ -206,11 +212,13 @@ describe("readiness section of the overview", () => {
   it("names each failed check with one line and a link to the place that fixes it", async () => {
     const { cookie } = await signInAs();
     await setUpCup(cookie, "ready-draft");
-    // The cup plays its groups on two fields and has one helper link; it is still a draft.
-    const { root, goTo } = await overview(await adminState(cookie, "ready-draft"), {
-      signIns: 1,
-      origin: ORIGIN,
-    });
+    // The cup plays its groups on two fields and is still a draft. The link is gone from the
+    // snapshot, so the helper line fails too.
+    const state = await adminState(cookie, "ready-draft");
+    const { root, goTo } = await overview(
+      { ...state, helperLinks: [] },
+      { signIns: 1, origin: ORIGIN },
+    );
     const part = section(root);
     expect(part?.querySelector("h2")?.text()).toBe("Bereit für den Turniertag?");
     expect(part?.querySelector(".readiness-sum")?.text()).toBe("Offen: 3");
@@ -233,7 +241,7 @@ describe("readiness section of the overview", () => {
 
     const helpers = line(root, "helpers");
     expect(helpers.querySelector(".readiness-problem")?.text()).toContain(
-      "Weniger aktive Links als Felder (1 von 2). Lege einen Link pro Feld an.",
+      "Kein aktiver Helferlink. Ohne Link trägst nur du Ergebnisse ein.",
     );
     expect(fixOf(helpers).attrs["data-step"]).toBe("helpers");
     await fixOf(helpers).fire("click");
@@ -295,17 +303,11 @@ describe("readiness section of the overview", () => {
     const { cookie } = await signInAs();
     const { version, token } = await setUpCup(cookie, "ready-all");
     expect(token).not.toBe("");
-    // A second link for the second field, then publish.
-    const link = await command(cookie, "ready-all", {
-      type: "rotateHelperLink",
-      label: "Feld 2",
-      expectedVersion: version,
-    });
-    const after = await json<{ version: number }>(link);
+    // One link serves both fields, so publishing is the last step.
     const publish = await command(cookie, "ready-all", {
       type: "setVisibility",
       visibility: "public",
-      expectedVersion: after.version,
+      expectedVersion: version,
     });
     expect(publish.status).toBe(200);
     const { root } = await overview(await adminState(cookie, "ready-all"), {

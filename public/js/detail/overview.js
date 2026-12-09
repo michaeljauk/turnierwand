@@ -15,7 +15,7 @@ import {
   t,
   withLang,
 } from "../core.js";
-import { fieldLabel, fieldNounOf, hasSeveralFields, nounSlots } from "../fields.js";
+import { fieldLabel, fieldNounOf, hasSeveralFields } from "../fields.js";
 import { kickOff, overdueText } from "../kick-off.js";
 import { overdue } from "../overdue.js";
 import { nextActions } from "./next-actions.js";
@@ -272,13 +272,7 @@ function problemText(snap, check) {
     case "signIns":
       return r.signIns;
     case "helpers":
-      return check.fields === 1
-        ? r.helpersOneField
-        : fmt(r.helpersFields, {
-            links: check.links,
-            fields: check.fields,
-            ...nounSlots(t, fieldNounOf(snap)),
-          });
+      return r.helpersNone;
     case "public":
       return check.reason === "broken" ? r.broken : r.draft;
     case "schedule":
