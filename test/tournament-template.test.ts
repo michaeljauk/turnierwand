@@ -383,3 +383,35 @@ describe("the address of a copy", () => {
     expect((await json<CopyAnswer>(res)).data.slug).toBe("shared-name-2");
   });
 });
+
+describe("POST /admin/tournaments/:slug/copy with a date that does not exist", () => {
+  it.each(["2028-02-30", "2027-02-29", "2028-13-01", "2028-00-10"])(
+    "answers 400 for %s like for other bad input, and stores nothing",
+    async (date) => {
+      const { cookie } = await signInAs("organiser");
+      const source = `date-${date}`;
+      await setUpCup(cookie, source);
+      const bad = await copy(cookie, source, { name: "Date Cup", date, teams: true });
+      const ref = await copy(cookie, source, { name: "Date Cup", date: "", teams: true });
+      expect(bad.status).toBe(400);
+      expect(Object.keys(await json<object>(bad)).sort()).toEqual(
+        Object.keys(await json<object>(ref)).sort(),
+      );
+      const list = await json<{ tournaments: unknown[] }>(
+        await call("/api/v1/admin/tournaments", { cookie }),
+      );
+      expect(list.tournaments).toHaveLength(1);
+    },
+  );
+
+  it("accepts the leap day of a leap year", async () => {
+    const { cookie } = await signInAs("organiser");
+    await setUpCup(cookie, "leap-source");
+    const res = await copy(cookie, "leap-source", {
+      name: "Leap Cup",
+      date: "2028-02-29",
+      teams: true,
+    });
+    expect(res.status).toBe(200);
+  });
+});

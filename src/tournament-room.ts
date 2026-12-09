@@ -7,6 +7,7 @@ import type { Issue } from "./core/issues";
 import type { ErrorCode } from "./errors";
 import { normalizeState } from "./core/normalize";
 import { tournamentStateSchema, tournamentStateShape } from "./core/schema";
+import { isLocalDateTime } from "./core/time";
 import type { TournamentState } from "./core/types";
 import { validateTournament } from "./core/validate";
 import {
@@ -69,6 +70,10 @@ export type CreateInput = z.infer<typeof createInputSchema>;
 export const copyInputSchema = createInputSchema
   .pick({ tournamentId: true, orgId: true, slug: true, date: true })
   .extend({
+    date: createInputSchema.shape.date.refine(
+      (date) => isLocalDateTime(`${date}T00:00`),
+      "not a calendar date",
+    ),
     name: z.string().trim().min(1).max(120),
     /** False: the groups of the copy start without teams. */
     teams: z.boolean(),
