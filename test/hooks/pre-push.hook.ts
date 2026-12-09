@@ -22,51 +22,57 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: "hook@test.invalid",
 };
 
-/** The environment without any GIT_* variable: a GIT_DIR of the caller must not redirect the throwaway repos. */
-function cleanEnv(): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+/** The caller's environment without any GIT_* variable: a GIT_DIR of the caller must not redirect the throwaway repos. */
+function cleanEnv(caller: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(caller).filter(([key]) => !key.startsWith("GIT_")));
 }
 
 let scratch = "";
 let stubDir = "";
 let stubLog = "";
 
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", ["-c", "commit.gpgsign=false", ...args], {
-    cwd,
-    env: { ...cleanEnv(), ...GIT_ENV },
-    encoding: "utf8",
-  }).trim();
+/** The helpers that build the throwaway repos and run the hook, for the environment of one caller. */
+function createHarness(caller: NodeJS.ProcessEnv = process.env) {
+  const env = () => ({ ...cleanEnv(caller), ...GIT_ENV });
+
+  function git(cwd: string, ...args: string[]): string {
+    return execFileSync("git", ["-c", "commit.gpgsign=false", ...args], {
+      cwd,
+      env: env(),
+      encoding: "utf8",
+    }).trim();
+  }
+
+  function commit(cwd: string, message: string): string {
+    git(cwd, "commit", "--allow-empty", "-m", message);
+    return git(cwd, "rev-parse", "HEAD");
+  }
+
+  function newRepo(name: string): string {
+    const dir = join(scratch, name);
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", dir], { env: env() });
+    return dir;
+  }
+
+  /** Runs the hook in `cwd`; `pnpm` is the stub that records its arguments. */
+  function runHook(cwd: string): { status: number | null; stderr: string; pnpmCalls: string } {
+    writeFileSync(stubLog, "");
+    const result = spawnSync("sh", [HOOK], {
+      cwd,
+      encoding: "utf8",
+      env: { ...env(), PATH: `${stubDir}${delimiter}${process.env.PATH}`, STUB_LOG: stubLog },
+    });
+    return {
+      status: result.status,
+      stderr: result.stderr,
+      pnpmCalls: readFileSync(stubLog, "utf8"),
+    };
+  }
+
+  return { git, commit, newRepo, runHook };
 }
 
-function commit(cwd: string, message: string): string {
-  git(cwd, "commit", "--allow-empty", "-m", message);
-  return git(cwd, "rev-parse", "HEAD");
-}
-
-function newRepo(name: string): string {
-  const dir = join(scratch, name);
-  execFileSync("git", ["init", "--quiet", "--initial-branch=main", dir], {
-    env: { ...cleanEnv(), ...GIT_ENV },
-  });
-  return dir;
-}
-
-/** Runs the hook in `cwd`; `pnpm` is the stub that records its arguments. */
-function runHook(cwd: string): { status: number | null; stderr: string; pnpmCalls: string } {
-  writeFileSync(stubLog, "");
-  const result = spawnSync("sh", [HOOK], {
-    cwd,
-    encoding: "utf8",
-    env: {
-      ...cleanEnv(),
-      ...GIT_ENV,
-      PATH: `${stubDir}${delimiter}${process.env.PATH}`,
-      STUB_LOG: stubLog,
-    },
-  });
-  return { status: result.status, stderr: result.stderr, pnpmCalls: readFileSync(stubLog, "utf8") };
-}
+const { git, commit, newRepo, runHook } = createHarness();
 
 beforeAll(() => {
   if (!gitAvailable) return;
@@ -147,7 +153,11 @@ describe.skipIf(!gitAvailable)("pre-push hook", () => {
     expect(result.pnpmCalls).toBe("");
   });
 
-  /** Variables that a git hook or a wrapping tool leaves in the environment, each with a value that breaks git. */
+  /**
+   * Variables that a git hook or a wrapping tool leaves in the environment, each with a value that breaks git.
+   * The hook itself keeps the environment it gets, as git sets it for a hook; these rows check that the test
+   * harness hands the hook an environment without them.
+   */
   const CALLER_GIT_VARIABLES = {
     GIT_DIR: () => {
       const callerRepo = join(scratch, "caller.git");
@@ -163,22 +173,21 @@ describe.skipIf(!gitAvailable)("pre-push hook", () => {
   };
 
   it.each(Object.keys(CALLER_GIT_VARIABLES) as (keyof typeof CALLER_GIT_VARIABLES)[])(
-    "ignores %s of the caller",
+    "builds the test repos without %s of the caller",
     (variable) => {
-      process.env[variable] = CALLER_GIT_VARIABLES[variable]();
-      try {
-        const repo = newRepo(`under-caller-${variable}`);
-        const base = commit(repo, "first");
-        git(repo, "update-ref", `refs/remotes/${BASE_BRANCH}`, base);
-        commit(repo, "second");
+      const harness = createHarness({
+        ...process.env,
+        [variable]: CALLER_GIT_VARIABLES[variable](),
+      });
+      const repo = harness.newRepo(`under-caller-${variable}`);
+      const base = harness.commit(repo, "first");
+      harness.git(repo, "update-ref", `refs/remotes/${BASE_BRANCH}`, base);
+      harness.commit(repo, "second");
 
-        const result = runHook(repo);
+      const result = harness.runHook(repo);
 
-        expect(result.status).toBe(0);
-        expect(result.pnpmCalls).toContain(`--changed ${BASE_BRANCH}`);
-      } finally {
-        delete process.env[variable];
-      }
+      expect(result.status).toBe(0);
+      expect(result.pnpmCalls).toContain(`--changed ${BASE_BRANCH}`);
     },
   );
 });
