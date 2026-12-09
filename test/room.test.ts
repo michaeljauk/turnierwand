@@ -205,6 +205,47 @@ describe("result entry", () => {
     expect([a.status, b.status].sort((x, y) => x - y)).toEqual([200, 409]);
   });
 
+  it("refuses a correction from before an organiser change of the plan and accepts one after it", async () => {
+    const { cookie } = await signInAs();
+    const { token } = await setUpCup(cookie, "cup-plan-change");
+    const matchId = "A-r1-1";
+    const started = await json<Answer>(await helperCommand(token, { type: "startMatch", matchId }));
+    const { stages } = (await adminState(cookie, "cup-plan-change")).state;
+    const replan = await command(cookie, "cup-plan-change", {
+      type: "setStages",
+      stages: stages.map((s) => ({ ...s, pauseMinutes: s.pauseMinutes + 1 })),
+      expectedVersion: started.version,
+    });
+    expect(replan.status).toBe(200);
+    const afterReplan = (await json<Answer>(replan)).version;
+    expect(afterReplan).toBe(started.version + 1);
+
+    const staleScore = await helperCommand(token, {
+      type: "setScore",
+      matchId,
+      score: { home: 2, away: 0 },
+      expectedVersion: started.version,
+    });
+    const stalePenalties = await helperCommand(token, {
+      type: "setPenalties",
+      matchId,
+      penalties: { home: 4, away: 3 },
+      expectedVersion: started.version,
+    });
+    expect(staleScore.status).toBe(409);
+    expect((await json(staleScore)).code).toBe("versionConflict");
+    expect(stalePenalties.status).toBe(409);
+    expect((await json(stalePenalties)).code).toBe("versionConflict");
+
+    const currentScore = await helperCommand(token, {
+      type: "setScore",
+      matchId,
+      score: { home: 2, away: 0 },
+      expectedVersion: afterReplan,
+    });
+    expect(currentScore.status).toBe(200);
+  });
+
   it("undoes the last result entries of a match, one by one", async () => {
     const { cookie } = await signInAs();
     const { token } = await setUpCup(cookie, "cup-undo");

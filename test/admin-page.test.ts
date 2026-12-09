@@ -3193,7 +3193,14 @@ describe("two results rows against the real room behind the Worker, in random or
 describe("schedule step: moving a match", () => {
   const SCHEDULE = (
     JSON.parse(uiCatalogJson("de")) as {
-      schedule: { moveConflict: string; undoConflict: string; gapNote: string; timingNote: string };
+      schedule: {
+        moveConflict: string;
+        undoConflict: string;
+        gapNote: string;
+        timingNote: string;
+        conflictsNewOne: string;
+        clashesOne: string;
+      };
     }
   ).schedule;
   const CONFLICT = SCHEDULE.moveConflict;
@@ -3405,6 +3412,34 @@ describe("schedule step: moving a match", () => {
         field: 2,
       });
       expect(toastTexts(page)[0]).toBe("Spiel 8 und Spiel 2 getauscht.Rückgängig");
+    });
+  });
+
+  describe("with two fields and one team in two matches", () => {
+    /** Spiel 1 and Spiel 3 both name t1; Spiel 2 and Spiel 4 share no team with any other match. */
+    const sharedTeam = () => {
+      const teamsOf = [
+        ["t1", "t2"],
+        ["t3", "t4"],
+        ["t1", "t5"],
+        ["t6", "t7"],
+      ];
+      const matches = plan(2, 4).map((m, i) => ({
+        ...m,
+        home: { kind: "team", teamId: teamsOf[i]?.[0] },
+        away: { kind: "team", teamId: teamsOf[i]?.[1] },
+      }));
+      return options(2, 4, { matches });
+    };
+
+    it("names the one team that plays twice, not a count of teams", async () => {
+      const page = await openAdmin(sharedTeam());
+      // The swap puts Spiel 3 (t1 against t5) into the 09:00 slot of Spiel 1 (t1 against t2).
+      const dialog = await pick(page, 3, "1");
+      expect(clash(dialog)).toBe(
+        `${SCHEDULE.conflictsNewOne} ${SCHEDULE.clashesOne.replace("{team}", "FC Team 1")}`,
+      );
+      expect(clash(dialog)).not.toMatch(/Teams spielen dann/);
     });
   });
 

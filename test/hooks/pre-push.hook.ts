@@ -147,21 +147,38 @@ describe.skipIf(!gitAvailable)("pre-push hook", () => {
     expect(result.pnpmCalls).toBe("");
   });
 
-  it("ignores a GIT_DIR of the caller", () => {
-    const callerRepo = join(scratch, "caller.git");
-    execFileSync("git", ["init", "--quiet", "--bare", callerRepo], { env: cleanEnv() });
-    const repo = newRepo("under-caller-git-dir");
-    const base = commit(repo, "first");
-    git(repo, "update-ref", `refs/remotes/${BASE_BRANCH}`, base);
-    commit(repo, "second");
-    process.env.GIT_DIR = callerRepo;
-    try {
-      const result = runHook(repo);
+  /** Variables that a git hook or a wrapping tool leaves in the environment, each with a value that breaks git. */
+  const CALLER_GIT_VARIABLES = {
+    GIT_DIR: () => {
+      const callerRepo = join(scratch, "caller.git");
+      execFileSync("git", ["init", "--quiet", "--bare", callerRepo], { env: cleanEnv() });
+      return callerRepo;
+    },
+    GIT_WORK_TREE: () => join(scratch, "caller-work-tree-that-does-not-exist"),
+    GIT_INDEX_FILE: () => {
+      const brokenIndex = join(scratch, "caller-index");
+      writeFileSync(brokenIndex, "not an index");
+      return brokenIndex;
+    },
+  };
 
-      expect(result.status).toBe(0);
-      expect(result.pnpmCalls).toContain(`--changed ${BASE_BRANCH}`);
-    } finally {
-      delete process.env.GIT_DIR;
-    }
-  });
+  it.each(Object.keys(CALLER_GIT_VARIABLES) as (keyof typeof CALLER_GIT_VARIABLES)[])(
+    "ignores %s of the caller",
+    (variable) => {
+      process.env[variable] = CALLER_GIT_VARIABLES[variable]();
+      try {
+        const repo = newRepo(`under-caller-${variable}`);
+        const base = commit(repo, "first");
+        git(repo, "update-ref", `refs/remotes/${BASE_BRANCH}`, base);
+        commit(repo, "second");
+
+        const result = runHook(repo);
+
+        expect(result.status).toBe(0);
+        expect(result.pnpmCalls).toContain(`--changed ${BASE_BRANCH}`);
+      } finally {
+        delete process.env[variable];
+      }
+    },
+  );
 });
