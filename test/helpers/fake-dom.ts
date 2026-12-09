@@ -19,12 +19,15 @@ export class FakeResizeObserver {
   /** Every observer the page made, so a test can read them. */
   static instances: FakeResizeObserver[] = [];
   observed: FakeNode[] = [];
+  /** The `box` the page asked to observe. */
+  boxes: (string | undefined)[] = [];
   disconnected = false;
   constructor(private readonly callback: () => void) {
     FakeResizeObserver.instances.push(this);
   }
-  observe(node: FakeNode): void {
+  observe(node: FakeNode, options?: { box?: string }): void {
     this.observed.push(node);
+    this.boxes.push(options?.box);
   }
   disconnect(): void {
     this.disconnected = true;

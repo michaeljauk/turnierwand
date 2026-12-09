@@ -349,6 +349,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm, pick
   const dialog = h("dialog", { class: "move-sheet", "aria-labelledby": titleId }, form);
 
   // The block also changes its height without a pick: a font loads, the screen turns or resizes.
+  // `syncScrollPadding` reads the border box (`offsetHeight`), so the observer watches it too.
   const blockResize = new ResizeObserver(syncScrollPadding);
 
   let open = true;
@@ -367,7 +368,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm, pick
   document.body.append(dialog);
   dialog.showModal();
   showPreview();
-  blockResize.observe(confirmBlock);
+  blockResize.observe(confirmBlock, { box: "border-box" });
   // A drop opens the sheet with a pick the organiser has not read yet, and the save cannot be
   // taken back. So the focus goes to the least destructive action (WAI-ARIA dialog pattern):
   // Enter closes the sheet, and only a tap on the confirm button saves. Without a pick, the first
@@ -378,8 +379,9 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm, pick
     // puts the picked slot at its top. The sheet scrolls from its top, first to the picked mode and
     // then to the picked slot, so that the slot, which is the lower one, ends above the confirm
     // block. In the short sheet of a phone in landscape (844x390) the list cannot scroll past its
-    // end: the last two slots sit at its bottom, and the second scroll moves the mode half (second
-    // to last slot) or fully (last slot) out of view.
+    // end: the last slot always moves the mode out of view in the second scroll. The second to last
+    // slot hides half of the mode only while the bold font is not loaded (the first open after a
+    // page load): the block is taller then, and it shrinks when the font arrives, without a scroll.
     slotList.scrollTop = slotRadios[to].offsetTop;
     form.scrollTop = 0;
     modeRadios[MOVE_MODES.indexOf(mode)].scrollIntoView({ block: "nearest" });

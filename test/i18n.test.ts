@@ -40,9 +40,11 @@ describe("i18n", () => {
     for (const locale of LOCALES) expect(keys(messagesFor(locale)).sort()).toEqual(base);
   });
 
-  it("names the matches that stay put in the English move notes with 'including'", () => {
+  it("names the matches that stay put in the English move notes", () => {
     const { gapNote, timingNote } = messagesFor("en").ui.schedule;
-    expect(gapNote).toContain("including matches you do not move");
+    expect(gapNote).toContain(
+      "closes the gaps in this stage and also gives matches you do not move a new time",
+    );
     expect(timingNote).toContain("including matches you do not move");
     expect(timingNote).toContain("number of {nouns} in this stage");
   });
