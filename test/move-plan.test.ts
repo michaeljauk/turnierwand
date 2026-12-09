@@ -277,6 +277,13 @@ describe("what a move does to the other matches, and what a drop does", () => {
       "retimed",
     ],
     ["a plan made for four fields, with two fields now", two, () => packed(four, 6), "retimed"],
+    // The short last slot is no gap: only the longer matches make the room move matches here.
+    [
+      "a plan with a short last slot, with longer matches now",
+      { ...four, matchMinutes: 20 },
+      () => packed(four, 5),
+      "retimed",
+    ],
   ];
 
   it.each(cases)("%s", (_, stage, matchesOf, shape) => {
