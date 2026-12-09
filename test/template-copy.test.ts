@@ -81,10 +81,10 @@ describe("createCopier", () => {
       hold: true,
     });
     const first = page.copy(VALUES);
-    await page.copy(VALUES);
-    page.release();
-    await first;
+    const second = page.copy(VALUES);
     expect(page.sent).toHaveLength(1);
+    page.release();
+    await Promise.all([first, second]);
     expect(page.opened).toEqual(["cup"]);
   });
 });
