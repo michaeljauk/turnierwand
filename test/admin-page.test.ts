@@ -8,7 +8,7 @@ import { messagesFor, uiCatalogJson } from "../src/i18n";
 import { PARTICIPANT_COMMANDS, UNDOABLE, resultCommandSchema } from "../src/room/commands";
 import { OPEN_STEP_EVENT } from "../public/js/detail/structure.js";
 import { needsWinner } from "../public/js/match-rules.js";
-import { call, command, signInAs, setUpCup } from "./helpers/api";
+import { baseSettings, call, command, signInAs, setUpCup } from "./helpers/api";
 import { adminState, helperCommand, levelKnockout, playGroups } from "./helpers/cup";
 import { FakeDocument, FakeNode } from "./helpers/fake-dom";
 import { SEED } from "./property/support";
@@ -2386,25 +2386,40 @@ describe("a results row against the real room behind the Worker", () => {
 describe("two results rows against the real room behind the Worker, in random order", () => {
   type Half = "home" | "away";
   type Row = 0 | 1;
+  type Phase = "idle" | "sending" | "queued";
+  /** The buttons of a results row; a step taps the one with the label when the row shows it. */
+  const SAVE = "Ergebnis setzen";
+  const LABELS = [SAVE, "Abpfiff", "Rückgängig", "Elfmeter speichern", "Anpfiff"] as const;
+  type Label = (typeof LABELS)[number];
   type Step =
     | { kind: "type"; row: Row; half: Half; value: string }
-    | { kind: "tap"; row: Row }
+    | { kind: "tap"; row: Row; label: Label }
     | { kind: "goal"; row: Row; half: Half }
-    | { kind: "live" }
+    | { kind: "live"; reorder: boolean }
     | { kind: "reach"; row: Row }
     | { kind: "reply"; row: Row; lost: boolean }
     | { kind: "drop"; row: Row };
   const HALVES: Half[] = ["home", "away"];
   const CONFLICT = "Jemand hat das Turnier inzwischen geändert.";
+  const BUSY = {
+    sending: "Wird gespeichert …",
+    queued: "Wird gespeichert … Deine Änderung folgt.",
+  };
   const RUNS = 40;
   const PROPERTY_TIMEOUT = 240_000;
 
   const row = fc.constantFrom<Row>(0, 1);
   const half = fc.constantFrom<Half>(...HALVES);
+  const label: fc.Arbitrary<Label> = fc.oneof(
+    { weight: 3, arbitrary: fc.constant(SAVE) },
+    { weight: 1, arbitrary: fc.constantFrom<Label>(...LABELS.filter((l) => l !== SAVE)) },
+  );
   /**
-   * The organiser types a half (100 is refused as invalid) or taps "Ergebnis setzen", a helper's
-   * goal reaches the room, the page draws the room's state, a command of a row reaches the room,
-   * the room's answer reaches the page or gets lost, or a command gets lost before the room.
+   * The organiser types a half (100 is refused as invalid) or taps a button of a row (a score, an
+   * Abpfiff, a Rückgängig, a shoot-out or an Anpfiff), a helper's goal reaches the room, the page
+   * draws the room's state (with the rows in another order or not), a command of a row reaches
+   * the room, the room's answer reaches the page or gets lost, or a command gets lost before the
+   * room.
    */
   const step: fc.Arbitrary<Step> = fc.oneof(
     {
@@ -2416,9 +2431,12 @@ describe("two results rows against the real room behind the Worker, in random or
         value: fc.constantFrom("0", "1", "2", "3", "5", "100"),
       }),
     },
-    { weight: 4, arbitrary: fc.record({ kind: fc.constant("tap" as const), row }) },
+    { weight: 5, arbitrary: fc.record({ kind: fc.constant("tap" as const), row, label }) },
     { weight: 3, arbitrary: fc.record({ kind: fc.constant("goal" as const), row, half }) },
-    { weight: 2, arbitrary: fc.record({ kind: fc.constant("live" as const) }) },
+    {
+      weight: 2,
+      arbitrary: fc.record({ kind: fc.constant("live" as const), reorder: fc.boolean() }),
+    },
     { weight: 3, arbitrary: fc.record({ kind: fc.constant("reach" as const), row }) },
     {
       weight: 3,
@@ -2431,8 +2449,14 @@ describe("two results rows against the real room behind the Worker, in random or
     { weight: 1, arbitrary: fc.record({ kind: fc.constant("drop" as const), row }) },
   );
 
+  type Origin = "typed" | "drawn";
+  /** A tap of the organiser: the row, the step, the button and where each half's value came from. */
+  type Tap = { row: Row; t: number; label: Label; origin: Record<Half, Origin> };
   type Command = { type: string; matchId: string; score?: Score };
-  /** A command of the page on its way: first to the room, then its answer back to the page. */
+  /**
+   * A command of the page on its way: first to the room, then its answer back to the page. `tap`
+   * is the tap that sent it.
+   */
   type Flight = {
     command: Command;
     path: string;
@@ -2440,18 +2464,29 @@ describe("two results rows against the real room behind the Worker, in random or
     resolve: (reply: unknown) => void;
     reject: (error: Error) => void;
     reply?: { status: number; text: string };
+    tap?: Tap | null;
   };
 
   /**
-   * The organiser page on a cup with two live group matches in a room behind the real Worker. A
-   * command waits until the test lets it reach the room, and its answer waits until the test lets
-   * it reach the page; every other request goes through at once.
+   * The organiser page on a cup with two live group matches in a room behind the real Worker. The
+   * tie-break order uses a shoot-out, so a level group match offers one. A command waits until the
+   * test lets it reach the room, and its answer waits until the test lets it reach the page; every
+   * other request goes through at once. `onFlight` hears each command when the page sends it.
    */
   async function openPair() {
     vi.resetModules();
     const slug = `mix-${Math.random().toString(36).slice(2, 8)}`;
     const { cookie } = await signInAs();
     const { token } = await setUpCup(cookie, slug);
+    const settings = await command(cookie, slug, {
+      type: "updateSettings",
+      expectedVersion: (await adminState(cookie, slug)).version,
+      settings: {
+        ...baseSettings,
+        tiebreakOrder: ["points", "goalDifference", "penalties", "lots"],
+      },
+    });
+    expect(settings.status).toBe(200);
     const ids = (await adminState(cookie, slug)).state.matches
       .filter((m) => m.stageId === "groups")
       .slice(0, 2)
@@ -2461,12 +2496,21 @@ describe("two results rows against the real room behind the Worker, in random or
     }
     const snapshot = await adminState(cookie, slug);
     const flights: Flight[] = [];
+    const hooks: { onFlight: ((flight: Flight) => void) | null } = { onFlight: null };
     let passing = 0;
     vi.stubGlobal("fetch", async (path: string, init: { method?: string; body?: string }) => {
       if (path.split("?")[0]!.endsWith("/commands")) {
         return new Promise((resolve, reject) => {
           const body = init.body ?? "{}";
-          flights.push({ command: JSON.parse(body) as Command, path, body, resolve, reject });
+          const flight: Flight = {
+            command: JSON.parse(body) as Command,
+            path,
+            body,
+            resolve,
+            reject,
+          };
+          flights.push(flight);
+          hooks.onFlight?.(flight);
         });
       }
       passing += 1;
@@ -2521,6 +2565,7 @@ describe("two results rows against the real room behind the Worker, in random or
       ids,
       notices,
       settle,
+      hooks,
       /** The command of a row that waits for the room (`reached` false) or for its answer. */
       flightOf: (i: Row, reached: boolean) =>
         flights.find((f) => f.command.matchId === ids[i] && (f.reply !== undefined) === reached),
@@ -2533,16 +2578,41 @@ describe("two results rows against the real room behind the Worker, in random or
           return { home: score?.home ?? 0, away: score?.away ?? 0 };
         });
       },
-      inputOf: (i: Row, h: Half) => rowNode(i).find((n) => n.attrs.name === `s-${h}`)[0]!,
-      tap: (i: Row) =>
+      /** The value a score input of a row shows; "" when the row has none (a match not started). */
+      value: (i: Row, h: Half) => rowNode(i).find((n) => n.attrs.name === `s-${h}`)[0]?.value ?? "",
+      typeInto: (i: Row, h: Half, value: string) =>
         rowNode(i)
-          .find((n) => n.tag === "button" && n.text() === "Ergebnis setzen")[0]!
-          .fire("click"),
+          .find((n) => n.attrs.name === `s-${h}`)[0]
+          ?.type(value),
+      /** The phase the row shows under its buttons (`rowCue`). */
+      phase: (i: Row): Phase => {
+        const status = rowNode(i)
+          .find((n) => n.attrs.class === "row-status hint")[0]
+          ?.text();
+        if (status === BUSY.queued) return "queued";
+        return status === BUSY.sending ? "sending" : "idle";
+      },
+      /** Taps the button with the label; null when the row shows no such button, or it is off. */
+      tap: (i: Row, text: Label) => {
+        const button = rowNode(i).find((n) => n.tag === "button" && n.text() === text)[0];
+        return button && !button.disabled ? button.fire("click") : null;
+      },
+      /** A helper's goal: the version of its entry, or null when the room refused it. */
       helperGoal: async (i: Row, side: Half) => {
         const res = await helperCommand(token, { type: "goal", matchId: ids[i], side, delta: 1 });
-        expect(res.status).toBe(200);
+        return res.status === 200 ? ((await res.json()) as { version: number }).version : null;
       },
-      liveUpdate: async () => live.onSnapshot?.(await adminState(cookie, slug)),
+      liveUpdate: async (reorder: boolean) => {
+        const next = (await adminState(cookie, slug)) as unknown as {
+          matches: unknown[];
+          state: { matches: unknown[] };
+        };
+        if (reorder) {
+          next.matches.reverse();
+          next.state.matches.reverse();
+        }
+        live.onSnapshot?.(next);
+      },
       /** Lets a command reach the room and holds the room's answer. */
       reach: async (flight: Flight) => {
         const res = await call(flight.path, { cookie, method: "POST", body: flight.body });
@@ -2551,20 +2621,19 @@ describe("two results rows against the real room behind the Worker, in random or
     };
   }
 
-  type Origin = "typed" | "drawn";
   /**
    * Runs the steps, then lets every command reach the room and every answer reach the page, and
-   * lets the organiser tap each row three more times. Answers each helper goal that an organiser
-   * score replaced in the room although the organiser did not choose that value knowingly at the
-   * tap that sent the score: the half showed a value the page drew, not one the organiser typed,
-   * or the row neither showed the goal nor named it in a conflict notice between the goal and
-   * that tap.
+   * lets the organiser tap "Ergebnis setzen" in each row three more times. Answers each helper
+   * goal that an organiser command replaced or took back in the room although the organiser did
+   * not know it at the tap that sent the command: the row neither drew the goal on its half
+   * (a half counts as drawn only when its value came from a draw of the page, not from typing)
+   * nor named it in a conflict notice between the goal and that tap. A score must also have sent
+   * a value the organiser typed on that half.
    */
   async function lostGoals(steps: Step[]) {
     const p = await openPair();
     let t = 0;
-    const goals: { row: Row; half: Half; t: number; replaced: boolean }[] = [];
-    const taps: { row: Row; t: number; score: Score; origin: Record<Half, Origin> }[] = [];
+    const goals: { row: Row; half: Half; t: number; version: number; gone: boolean }[] = [];
     // Where the value of each half comes from: the organiser's typing or a draw of the page.
     const origin: Record<Half, Origin>[] = [
       { home: "drawn", away: "drawn" },
@@ -2578,26 +2647,55 @@ describe("two results rows against the real room behind the Worker, in random or
     const clicks: Promise<void>[] = [];
     const lost: object[] = [];
 
+    // Which tap sent each command. A command sent during a tap belongs to that tap. A command
+    // sent after an answer belongs to the tap whose commands run in the row, or, when the row has
+    // just started the commands that waited (its cue went from queued to sending), to the tap
+    // that queued them.
+    let tapping: Tap | null = null;
+    const running: (Tap | null)[] = [null, null];
+    const waiting: (Tap | null)[] = [null, null];
+    p.hooks.onFlight = (flight) => {
+      const i = p.ids.indexOf(flight.command.matchId) as Row;
+      if (tapping?.row === i) running[i] = tapping;
+      else if (waiting[i] && p.phase(i) === "sending") {
+        running[i] = waiting[i];
+        waiting[i] = null;
+      }
+      flight.tap = running[i];
+    };
+
+    /** True when the organiser knew the goal at the tap: a conflict notice or a draw of its half. */
+    const knew = (goal: (typeof goals)[number], tap: Tap | null | undefined) =>
+      tap !== null &&
+      tap !== undefined &&
+      goal.t < tap.t &&
+      (conflicts.some((c) => c.row === goal.row && goal.t < c.t && c.t <= tap.t) ||
+        seen[goal.row]![goal.half].some((at) => at >= goal.t && at < tap.t));
+
     const reach = async (i: Row) => {
       const flight = p.flightOf(i, false);
       if (!flight) return;
       const before = (await p.scores())[i]!;
       await p.reach(flight);
+      if (flight.reply?.status !== 200) return;
+      const { tap } = flight;
       const sent = flight.command.score;
-      if (flight.command.type !== "setScore" || flight.reply?.status !== 200 || !sent) return;
-      const tap = taps
-        .filter((x) => x.row === i && x.score.home === sent.home && x.score.away === sent.away)
-        .at(-1);
-      for (const h of HALVES.filter((side) => before[side] !== sent[side])) {
-        for (const goal of goals.filter((g) => g.row === i && g.half === h && !g.replaced)) {
-          goal.replaced = true;
-          const known =
-            tap !== undefined &&
-            goal.t < tap.t &&
-            tap.origin[h] === "typed" &&
-            (conflicts.some((c) => c.row === i && goal.t < c.t && c.t <= tap.t) ||
-              seen[i]![h].some((at) => at >= goal.t && at < tap.t));
-          if (!known) lost.push({ goal, tap, sent, before });
+      const open = (h: Half) => goals.filter((g) => g.row === i && g.half === h && !g.gone);
+      if (flight.command.type === "setScore" && sent) {
+        for (const h of HALVES.filter((side) => before[side] !== sent[side])) {
+          for (const goal of open(h)) {
+            goal.gone = true;
+            if (!(tap?.origin[h] === "typed" && knew(goal, tap))) {
+              lost.push({ goal, tap, sent, before });
+            }
+          }
+        }
+      }
+      if (flight.command.type === "undo") {
+        const undid = (JSON.parse(flight.reply.text) as { data?: { undid?: number } }).data?.undid;
+        for (const goal of [...open("home"), ...open("away")].filter((g) => g.version === undid)) {
+          goal.gone = true;
+          if (!knew(goal, tap)) lost.push({ goal, tap, undid });
         }
       }
     };
@@ -2621,37 +2719,46 @@ describe("two results rows against the real room behind the Worker, in random or
       flight.reject(new Error("offline"));
       await p.settle();
     };
-    const tap = async (i: Row) => {
-      const score = {
-        home: Number(p.inputOf(i, "home").value),
-        away: Number(p.inputOf(i, "away").value),
-      };
-      taps.push({ row: i, t, score, origin: { ...origin[i]! } });
-      clicks.push(p.tap(i));
+    const tap = async (i: Row, text: Label) => {
+      const before = p.phase(i);
+      const entry: Tap = { row: i, t, label: text, origin: { ...origin[i]! } };
+      // An Abpfiff over a typed value that is no score sends nothing and leaves the queue alone.
+      const sendsNothing = text === "Abpfiff" && HALVES.some((h) => p.value(i, h) === "100");
+      tapping = entry;
+      const click = p.tap(i, text);
+      tapping = null;
+      if (!click) return;
+      clicks.push(click);
+      // A tap during the wait queues its commands, or drops the queued ones when it repeats the
+      // commands on their way.
+      if (before === "idle") waiting[i] = null;
+      else if (!sendsNothing) waiting[i] = p.phase(i) === "queued" ? entry : null;
       await p.settle();
     };
-    /** Marks each half whose row shows the room's value now. */
+    /** Marks each half whose row shows the room's value now from a draw of the page. */
     const look = async () => {
       const room = await p.scores();
       for (const i of [0, 1] as Row[]) {
         for (const h of HALVES) {
-          if (p.inputOf(i, h).value === String(room[i]![h])) seen[i]![h].push(t);
+          if (origin[i]![h] === "drawn" && p.value(i, h) === String(room[i]![h])) {
+            seen[i]![h].push(t);
+          }
         }
       }
     };
     const run = async (s: Step) => {
       t += 1;
       const shownBefore = ([0, 1] as Row[]).map((i) =>
-        Object.fromEntries(HALVES.map((h) => [h, p.inputOf(i, h).value])),
+        Object.fromEntries(HALVES.map((h) => [h, p.value(i, h)])),
       );
-      if (s.kind === "type") p.inputOf(s.row, s.half).type(s.value);
-      if (s.kind === "tap") await tap(s.row);
+      if (s.kind === "type") p.typeInto(s.row, s.half, s.value);
+      if (s.kind === "tap") await tap(s.row, s.label);
       if (s.kind === "goal") {
-        await p.helperGoal(s.row, s.half);
-        goals.push({ row: s.row, half: s.half, t, replaced: false });
+        const version = await p.helperGoal(s.row, s.half);
+        if (version !== null) goals.push({ row: s.row, half: s.half, t, version, gone: false });
       }
       if (s.kind === "live") {
-        await p.liveUpdate();
+        await p.liveUpdate(s.reorder);
         await p.settle();
       }
       if (s.kind === "reach") await reach(s.row);
@@ -2659,7 +2766,7 @@ describe("two results rows against the real room behind the Worker, in random or
       if (s.kind === "drop") await drop(s.row);
       for (const i of [0, 1] as Row[]) {
         for (const h of HALVES) {
-          if (p.inputOf(i, h).value === shownBefore[i]![h]) continue;
+          if (p.value(i, h) === shownBefore[i]![h]) continue;
           const typing = s.kind === "type" && s.row === i && s.half === h;
           origin[i]![h] = typing ? "typed" : "drawn";
         }
@@ -2678,7 +2785,7 @@ describe("two results rows against the real room behind the Worker, in random or
     for (const s of steps) await run(s);
     await drain();
     for (const i of [0, 1, 0, 1, 0, 1] as Row[]) {
-      await run({ kind: "tap", row: i });
+      await run({ kind: "tap", row: i, label: SAVE });
       await drain();
     }
     await Promise.allSettled(clicks);
@@ -2692,17 +2799,94 @@ describe("two results rows against the real room behind the Worker, in random or
    */
   const secondGoalDuringQueue = (lost: boolean): Step[] => [
     { kind: "type", row: 0, half: "home", value: "2" },
-    { kind: "tap", row: 0 },
+    { kind: "tap", row: 0, label: SAVE },
     { kind: "reach", row: 0 },
     { kind: "goal", row: 0, half: "away" },
-    { kind: "live" },
+    { kind: "live", reorder: false },
     { kind: "type", row: 0, half: "home", value: "3" },
-    { kind: "tap", row: 0 },
+    { kind: "tap", row: 0, label: SAVE },
     { kind: "goal", row: 0, half: "away" },
-    { kind: "live" },
+    { kind: "live", reorder: false },
     { kind: "reply", row: 0, lost: false },
     lost ? { kind: "drop", row: 0 } : { kind: "reach", row: 0 },
     { kind: "reply", row: 0, lost: false },
+  ];
+
+  /**
+   * The organiser types a half and taps, a helper's goal lands on that half and is drawn while the
+   * command waits, the command is refused as invalid (400) or gets lost, and the organiser taps
+   * again. The typed half hides the goal, so the room must refuse that tap.
+   */
+  const goalUnderTypedHalf = (ending: "400" | "drop"): Step[] => [
+    { kind: "type", row: 0, half: "home", value: ending === "400" ? "100" : "3" },
+    { kind: "tap", row: 0, label: SAVE },
+    { kind: "goal", row: 0, half: "home" },
+    { kind: "live", reorder: false },
+    ...(ending === "400"
+      ? ([
+          { kind: "reach", row: 0 },
+          { kind: "reply", row: 0, lost: false },
+          { kind: "type", row: 0, half: "home", value: "3" },
+        ] as Step[])
+      : ([{ kind: "drop", row: 0 }] as Step[])),
+    { kind: "tap", row: 0, label: SAVE },
+  ];
+
+  /**
+   * N1: row 0 ends with a typed score (a score, then the Abpfiff). A helper's goal on row 1 comes
+   * in the answer to the score, and row 1 is not drawn again before the organiser taps there.
+   */
+  const firstScoreDuringAbpfiff: Step[] = [
+    { kind: "type", row: 0, half: "home", value: "2" },
+    { kind: "tap", row: 0, label: "Abpfiff" },
+    { kind: "goal", row: 1, half: "away" },
+    { kind: "reach", row: 0 },
+    { kind: "reply", row: 0, lost: false },
+    { kind: "type", row: 1, half: "home", value: "3" },
+    { kind: "tap", row: 1, label: SAVE },
+    { kind: "reach", row: 1 },
+  ];
+
+  /** N3: after a saved score, a helper's goal is not drawn when the organiser taps Rückgängig. */
+  const firstUndoOverGoal: Step[] = [
+    { kind: "type", row: 0, half: "home", value: "2" },
+    { kind: "tap", row: 0, label: SAVE },
+    { kind: "reach", row: 0 },
+    { kind: "reply", row: 0, lost: false },
+    { kind: "goal", row: 0, half: "away" },
+    { kind: "tap", row: 0, label: "Rückgängig" },
+    { kind: "reach", row: 0 },
+  ];
+
+  /**
+   * The organiser types home 3 and taps, a helper's home goal is drawn under the typed 3 while the
+   * command waits, the organiser types 1 (the room's value by chance) and 3 again, and the command
+   * gets lost. The 1 was typed, so it does not show the goal: the next tap must be refused.
+   */
+  const typedValueEqualsRoom: Step[] = [
+    { kind: "type", row: 0, half: "home", value: "3" },
+    { kind: "tap", row: 0, label: SAVE },
+    { kind: "goal", row: 0, half: "home" },
+    { kind: "live", reorder: false },
+    { kind: "type", row: 0, half: "home", value: "1" },
+    { kind: "type", row: 0, half: "home", value: "3" },
+    { kind: "drop", row: 0 },
+    { kind: "tap", row: 0, label: SAVE },
+  ];
+
+  /**
+   * As `firstScoreDuringAbpfiff`, but before row 1's score reaches the room, a goal on row 0 makes
+   * a newer state that draws row 1's goal, and the organiser types away 0 over it and taps the
+   * same score again. The row ignores that tap. The score that reaches the room belongs to the
+   * first tap, which did not know the goal.
+   */
+  const sameScoreTappedAgain: Step[] = [
+    ...firstScoreDuringAbpfiff.slice(0, -1),
+    { kind: "goal", row: 0, half: "home" },
+    { kind: "live", reorder: false },
+    { kind: "type", row: 1, half: "away", value: "0" },
+    { kind: "tap", row: 1, label: SAVE },
+    { kind: "reach", row: 1 },
   ];
 
   it(
@@ -2716,7 +2900,16 @@ describe("two results rows against the real room behind the Worker, in random or
           seed: SEED,
           numRuns: RUNS,
           endOnFailure: true,
-          examples: [[secondGoalDuringQueue(false)], [secondGoalDuringQueue(true)]],
+          examples: [
+            [secondGoalDuringQueue(false)],
+            [secondGoalDuringQueue(true)],
+            [goalUnderTypedHalf("400")],
+            [goalUnderTypedHalf("drop")],
+            [firstScoreDuringAbpfiff],
+            [firstUndoOverGoal],
+            [typedValueEqualsRoom],
+            [sameScoreTappedAgain],
+          ],
         },
       );
     },
