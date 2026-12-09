@@ -61,7 +61,7 @@ import { overviewBack, renderOverview } from "./detail/overview.js";
 import { keepRowInput, lostInputNotice, resultKey } from "./detail/row-input.js";
 import { readHelperForm, writeHelperForm } from "./detail/helper-form.js";
 import { freshRowOf, readRowInput, writeRowInput } from "./detail/row-dom.js";
-import { createRowGuard } from "./detail/row-guard.js";
+import { createRowGuard, rowCue } from "./detail/row-guard.js";
 import {
   arrangeSettings,
   connectionLabels,
@@ -157,9 +157,9 @@ const send = createSender({
   },
   showReloaded: showLiveChange,
   showSaved: () => notice(t.common.saved, "ok"),
-  showConflict: () => {
+  showConflict: (command) => {
     draft = {};
-    render();
+    redrawKeepingRow(command.matchId);
     notice(t.errors.versionConflict);
   },
   showProblem: (body) => notice(errorText(body, errorOptions())),
@@ -1541,7 +1541,8 @@ const offersPenalties = (m) =>
  * before, and draws the result. The first refused command stops the row. The organiser may have
  * left the step while a command was on its way: then the page redraws as for a change from
  * outside, which leaves a form step alone. "Gespeichert." comes last and only if no notice about a dropped
- * entry came up meanwhile, because that notice tells the organiser more.
+ * entry came up meanwhile, because that notice tells the organiser more. Answers true when the room
+ * took every command.
  */
 async function sendFromRow(...commands) {
   const droppedBefore = droppedNotices;
@@ -1549,40 +1550,58 @@ async function sendFromRow(...commands) {
     if (await send(command, { quiet: true })) continue;
     // An earlier command of the row was saved: the row shows that, not the entry before it.
     if (sent > 0 && step === "results") redrawKeepingInput();
-    return;
+    return false;
   }
   if (step === "results") redrawKeepingInput();
   else showLiveChange();
   if (droppedNotices === droppedBefore) notice(t.common.saved, "ok");
+  return true;
 }
 
 /**
- * Abpfiff of a results row. A score typed and not yet saved is saved first, and the match ends
- * only after the room took it. An entry that is no score sends nothing and says so.
+ * The commands of an Abpfiff in a results row. A score typed and not yet saved is saved first, and
+ * the match ends only after the room took it. An entry that is no score sends nothing and says so
+ * (null).
  */
-async function finishFromRow(match, readTyped) {
+function finishPlan(match, readTyped) {
   const plan = finishCommands({ matchId: match.id, saved: match.score, typed: readTyped() });
-  if (!plan.valid) {
-    notice(fmt(t.helper.finishNotSent, { message: t.results.scoreInvalid }));
-    return;
-  }
-  await sendFromRow(...plan.commands);
+  if (plan.valid) return plan.commands;
+  notice(fmt(t.helper.finishNotSent, { message: t.results.scoreInvalid }));
+  return null;
+}
+
+/** Marks a results row for its phase in the row guard (`rowCue`). */
+function paintRowCue(row, phase) {
+  const cue = rowCue(phase, t.results.busy);
+  if (cue.busy) row.setAttribute("aria-busy", cue.busy);
+  else row.removeAttribute("aria-busy");
+  const status = row.querySelector(".row-status");
+  if (!status) return;
+  status.hidden = cue.status === null;
+  status.textContent = cue.status ?? "";
 }
 
 /**
- * A results row waits for one answer at a time: a click while the row's command is on its way is
- * ignored. The waiting row carries aria-busy; its buttons stay in place and keep the focus.
+ * A results row waits for one answer at a time (`createRowGuard`): a click during the wait sends
+ * after the answer, or not at all when it repeats the commands on their way. The waiting row shows
+ * it; its buttons stay in place and keep the focus.
  */
 const rowGuard = createRowGuard({
-  onChange: (matchId, busy) => {
+  onChange: (matchId, phase) => {
     const row = matchRow(matchId);
-    if (busy) row?.setAttribute("aria-busy", "true");
-    else row?.removeAttribute("aria-busy");
+    if (row) paintRowCue(row, phase);
   },
 });
 
-/** The click handler of a results row button. */
-const rowAction = (matchId, action) => () => rowGuard.run(matchId, action);
+/**
+ * The click handler of a results row button. `commands` reads the row at the click, so a click
+ * during the wait sends what the row showed at that click.
+ */
+const rowAction = (matchId, commands) => () => {
+  const planned = commands();
+  if (planned === null) return Promise.resolve("ignored");
+  return rowGuard.run(matchId, planned, (list) => sendFromRow(...list));
+};
 
 function renderResults() {
   const rows = snap.matches.map((m) => {
@@ -1590,8 +1609,8 @@ function renderResults() {
       class: m.id === focusMatch ? `${m.status} focus` : m.status,
       "data-match": m.id,
       "data-key": resultKey(m),
-      "aria-busy": rowGuard.busy(m.id) ? "true" : null,
     });
+    const status = h("span", { class: "row-status hint" });
     const ready = m.home.kind === "team" && m.away.kind === "team";
     const typedText = (key) => ({
       home: row.querySelector(`[name="${key}-home"]`).value,
@@ -1607,7 +1626,7 @@ function renderResults() {
       actions.push(
         button(
           t.helper.start,
-          rowAction(m.id, () => sendFromRow({ type: "startMatch", matchId: m.id })),
+          rowAction(m.id, () => [{ type: "startMatch", matchId: m.id }]),
           "button small",
           { disabled: !ready },
         ),
@@ -1616,7 +1635,7 @@ function renderResults() {
       actions.push(
         button(
           t.results.setScore,
-          rowAction(m.id, () => sendFromRow({ type: "setScore", matchId: m.id, score: read("s") })),
+          rowAction(m.id, () => [{ type: "setScore", matchId: m.id, score: read("s") }]),
           "button ghost small",
         ),
       );
@@ -1624,9 +1643,7 @@ function renderResults() {
         actions.push(
           button(
             t.helper.savePenalties,
-            rowAction(m.id, () =>
-              sendFromRow({ type: "setPenalties", matchId: m.id, penalties: read("p") }),
-            ),
+            rowAction(m.id, () => [{ type: "setPenalties", matchId: m.id, penalties: read("p") }]),
             "button ghost small",
           ),
         );
@@ -1635,7 +1652,7 @@ function renderResults() {
         actions.push(
           button(
             t.helper.finish,
-            rowAction(m.id, () => finishFromRow(m, readTyped)),
+            rowAction(m.id, () => finishPlan(m, readTyped)),
             "button small",
             { disabled: m.needsPenalties },
           ),
@@ -1644,7 +1661,7 @@ function renderResults() {
       actions.push(
         button(
           t.helper.undo,
-          rowAction(m.id, () => sendFromRow({ type: "undo", matchId: m.id })),
+          rowAction(m.id, () => [{ type: "undo", matchId: m.id }]),
           "button ghost small",
         ),
       );
@@ -1665,8 +1682,9 @@ function renderResults() {
           : null,
         m.needsPenalties ? h("small", { class: "warn", text: t.helper.finishBlocked }) : null,
       ),
-      h("td", { class: "row-buttons" }, actions),
+      h("td", { class: "row-buttons" }, actions, status),
     );
+    paintRowCue(row, rowGuard.phase(m.id));
     return row;
   });
   return h(
@@ -2181,7 +2199,11 @@ function redrawKeepingInput() {
   const reset = [];
   for (const { id, before } of held) {
     const row = matchRow(id);
-    const kept = keepRowInput({ before, fresh: row ? freshRowOf(row) : null });
+    const kept = keepRowInput({
+      before,
+      fresh: row ? freshRowOf(row) : null,
+      queued: rowGuard.phase(id) === "queued",
+    });
     if (row) writeRowInput(row, kept);
     if (kept.dropped) reset.push(snap.matches.find((m) => m.id === id)?.number ?? id);
   }
@@ -2192,6 +2214,21 @@ function redrawKeepingInput() {
   if (linked) {
     [...slot("step").querySelectorAll("a")].find((link) => linkId(link) === linked)?.focus();
   }
+}
+
+/**
+ * Draws the step again after the room refused a command of a results row as a conflict. A row
+ * with a typed entry keeps the whole entry, also the half the organiser did not touch, so it can
+ * be sent again; nothing of it was saved. A row without one shows the new state.
+ */
+function redrawKeepingRow(matchId) {
+  const before = step === "results" && matchId ? matchRow(matchId) : null;
+  const held = before ? readRowInput(before, document.activeElement) : null;
+  render();
+  const row = held ? matchRow(matchId) : null;
+  if (!row) return;
+  const typed = Object.keys(held.typed).length > 0 ? { ...held.shown, ...held.typed } : {};
+  writeRowInput(row, { typed, focus: held.focus });
 }
 
 // The clock alone moves expected times and overdue hints on the overview: draw it again when one

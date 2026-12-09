@@ -206,6 +206,22 @@ describe("keepRowInput", () => {
     });
     expect(keepRowInput({ before: focusOnly, fresh: null }).dropped).toBe(false);
   });
+
+  it("keeps the whole entry of a row whose next commands wait, also the half not typed", () => {
+    // The first save brought 2:0; the waiting commands carry 3:1, of which only 3 was typed.
+    const before = rowBefore({
+      key: "before",
+      shown: { "s-home": "1", "s-away": "1" },
+      typed: { "s-home": "3" },
+      focus: "s-home",
+    });
+    const fresh = shows("after", { "s-home": "2", "s-away": "0" });
+    expect(keepRowInput({ before, fresh, queued: true })).toEqual({
+      typed: { "s-home": "3", "s-away": "1" },
+      focus: "s-home",
+      dropped: false,
+    });
+  });
 });
 
 describe("lostInputNotice", () => {

@@ -1308,6 +1308,209 @@ describe("Abpfiff of a results row with a typed score", () => {
         { home: 0, away: 3 },
       ]);
     });
+
+    const scheduled = () => ({
+      ...live(1, null as unknown as Score),
+      status: "scheduled",
+      startedAt: null,
+    });
+    it.each([
+      ["Anpfiff", scheduled, ["startMatch"]],
+      ["Ergebnis setzen", () => live(1), ["setScore"]],
+      ["Neunmeter speichern", () => knockout({ home: 1, away: 1 }), ["setPenalties"]],
+      ["Rückgängig", () => live(1), ["undo"]],
+      ["Abpfiff", () => live(1), ["finishMatch"]],
+    ])("sends the commands of %s once for a double click", async (label, match, sent) => {
+      const page = await openResults(match());
+      const target = buttonOf(page, label);
+      await Promise.all([target.fire("click"), target.fire("click")]);
+      expect(kinds(page)).toEqual(sent);
+    });
+
+    const statusOf = (page: Page, id = "m1") =>
+      rowOf(page, id).find((n) => n.classList.contains("row-status"))[0]!;
+    const cueOf = (page: Page, id = "m1") => ({
+      busy: rowOf(page, id).attrs["aria-busy"],
+      status: statusOf(page, id).hidden ? null : statusOf(page, id).text(),
+      buttons: rowOf(page, id)
+        .find((n) => n.tag === "button")
+        .map((n) => n.text()),
+    });
+    const BUTTONS = ["Ergebnis setzen", "Abpfiff", "Rückgängig"];
+
+    it("shows Wird gespeichert under the same buttons while the command is on its way", async () => {
+      const page = await openResults(live(1), live(2));
+      const cues: object[] = [];
+      page.room.meanwhile = () => {
+        cues.push(cueOf(page));
+        // A goal on another device draws the rows again while the command is on its way.
+        page.room.helperGoal("m2", "home");
+        page.liveUpdate();
+        cues.push(cueOf(page));
+      };
+      expect(cueOf(page)).toEqual({ busy: undefined, status: null, buttons: BUTTONS });
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      const waiting = { busy: "true", status: "Wird gespeichert …", buttons: BUTTONS };
+      expect(cues).toEqual([waiting, waiting]);
+      expect(cueOf(page)).toEqual({ busy: undefined, status: null, buttons: BUTTONS });
+      expect(cueOf(page, "m2").status).toBeNull();
+    });
+
+    /**
+     * Types a score during the wait for the row's first command and clicks a button again. `after`
+     * runs next, still during the wait.
+     */
+    const changeDuringWait = (
+      page: Page,
+      home: string,
+      away: string,
+      { label = "Ergebnis setzen", after = () => {} } = {},
+    ) => {
+      const second: { click?: Promise<void>; cue?: object } = {};
+      page.room.meanwhile = () => {
+        page.room.meanwhile = null;
+        type(page, home, away);
+        second.click = buttonOf(page, label).fire("click");
+        second.cue = cueOf(page);
+        after();
+      };
+      return second;
+    };
+
+    it("saves a score changed during the wait right after the first answer", async () => {
+      const page = await openResults();
+      type(page, "2", "1");
+      const second = changeDuringWait(page, "3", "1");
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      await second.click;
+      expect(second.cue).toMatchObject({ status: "Wird gespeichert … Deine Änderung folgt." });
+      expect(page.sent.map((c) => [c.type, c.score, c.expectedVersion])).toEqual([
+        ["setScore", { home: 2, away: 1 }, 10],
+        ["setScore", { home: 3, away: 1 }, 11],
+      ]);
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 3, away: 1 } });
+      expect(shown(page)).toEqual(["3", "1"]);
+      expect(page.notice()).toBe("Gespeichert.");
+      expect(cueOf(page).status).toBeNull();
+    });
+
+    it("shows the changed score in the row between the first answer and the second", async () => {
+      const page = await openResults();
+      type(page, "2", "0");
+      const between: string[][] = [];
+      const notices: string[] = [];
+      const second = changeDuringWait(page, "3", "1", {
+        after: () => {
+          // Runs when the second command leaves, after the first answer drew the row again.
+          page.room.meanwhile = () => {
+            between.push(shown(page));
+            notices.push(page.notice());
+          };
+        },
+      });
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      await second.click;
+      expect(between).toEqual([["3", "1"]]);
+      expect(notices).not.toContain(RESET.replace("{n}", "1"));
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 3, away: 1 } });
+    });
+
+    it("sends an Abpfiff clicked during the wait after the score, with the score typed at the click", async () => {
+      const page = await openResults();
+      type(page, "2", "1");
+      const second = changeDuringWait(page, "2", "1", { label: "Abpfiff" });
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      await second.click;
+      expect(kinds(page)).toEqual(["setScore", "setScore", "finishMatch"]);
+      expect(page.room.matches[0]).toMatchObject({ status: "final", score: { home: 2, away: 1 } });
+    });
+
+    it("does not send the changed score when the room refuses the first, and keeps it typed", async () => {
+      const page = await openResults();
+      page.room.refuseOnce.set("setScore", "matchFinal");
+      type(page, "2", "1");
+      const second = changeDuringWait(page, "3", "1");
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      await second.click;
+      expect(kinds(page)).toEqual(["setScore"]);
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 1, away: 1 } });
+      expect(page.notice()).toContain("Das Spiel ist schon beendet");
+      expect(shown(page)).toEqual(["3", "1"]);
+      expect(cueOf(page).busy).toBeUndefined();
+    });
+
+    it("does not send the changed score after a conflict, and keeps it typed for a retry", async () => {
+      const page = await openResults();
+      type(page, "2", "1");
+      page.room.meanwhile = () => {
+        page.room.meanwhile = null;
+        // A helper's goal the page has not seen yet makes the first command stale. It changes
+        // the side the organiser did not touch, so only the whole typed score shows 4:1.
+        page.room.helperGoal("m1", "away");
+        type(page, "4", "1");
+        void buttonOf(page, "Ergebnis setzen").fire("click");
+      };
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      expect(kinds(page)).toEqual(["setScore"]);
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 1, away: 2 } });
+      expect(page.notice()).toContain("Jemand hat das Turnier inzwischen geändert.");
+      expect(shown(page)).toEqual(["4", "1"]);
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 4, away: 1 } });
+    });
+
+    it("draws the new state after a conflict when nothing was typed in the row", async () => {
+      const page = await openResults();
+      page.room.helperGoal("m1", "home");
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      expect(kinds(page)).toEqual(["setScore"]);
+      expect(page.notice()).toContain("Jemand hat das Turnier inzwischen geändert.");
+      expect(shown(page)).toEqual(["2", "1"]);
+    });
+
+    it("keeps a typed score after its own command was refused as a conflict", async () => {
+      const page = await openResults();
+      type(page, "3", "1");
+      page.room.helperGoal("m1", "home");
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      expect(page.notice()).toContain("Jemand hat das Turnier inzwischen geändert.");
+      expect(shown(page)).toEqual(["3", "1"]);
+    });
+
+    it("saves a score changed during the wait also when the organiser opened another step", async () => {
+      const page = await openResults();
+      type(page, "2", "1");
+      const second = changeDuringWait(page, "3", "1", {
+        after: () => {
+          page.openStep("settings");
+          page.control("name")[0]!.value = "Neuer Name";
+        },
+      });
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      await second.click;
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 3, away: 1 } });
+      expect(page.control("name")[0]?.value).toBe("Neuer Name");
+    });
+
+    it("keeps a change waiting in one row while another row saves", async () => {
+      const page = await openResults(live(1), live(2));
+      type(page, "2", "0", "m1");
+      type(page, "0", "3", "m2");
+      let other: Promise<void> | undefined;
+      const second = changeDuringWait(page, "4", "0");
+      const meanwhile = page.room.meanwhile!;
+      page.room.meanwhile = (command) => {
+        meanwhile(command);
+        other = buttonOf(page, "Ergebnis setzen", "m2").fire("click");
+      };
+      await buttonOf(page, "Ergebnis setzen", "m1").fire("click");
+      await Promise.all([other, second.click]);
+      expect(page.room.matches.map((m) => m.score)).toEqual([
+        { home: 4, away: 0 },
+        { home: 0, away: 3 },
+      ]);
+      expect(shown(page)).toEqual(["4", "0"]);
+    });
   });
 
   describe("the test room against the real room", () => {

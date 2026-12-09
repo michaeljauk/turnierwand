@@ -59,13 +59,18 @@ const pairOf = (name, names) => {
  * of a score, so the whole score counts: if its partner input shows another number than the old
  * row showed or the organiser typed, the entry is lost even when the typed half matches.
  *
- * @param {{ before: RowInput, fresh: FreshRow | null }} change `fresh` is null when the match has
- *   no row any more.
+ * A row whose next commands already wait to go out (`queued`) keeps every value it showed, typed
+ * or not: those commands carry exactly these values, and the row shows them until their answer.
+ *
+ * @param {{ before: RowInput, fresh: FreshRow | null, queued?: boolean }} change `fresh` is null
+ *   when the match has no row any more.
  * @returns {KeptInput}
  */
-export function keepRowInput({ before, fresh }) {
+export function keepRowInput({ before, fresh, queued = false }) {
   const typed = Object.keys(before.typed);
   if (fresh === null) return { typed: {}, focus: null, dropped: typed.length > 0 };
+  if (queued)
+    return { typed: { ...before.shown, ...before.typed }, focus: before.focus, dropped: false };
   const unchanged = fresh.key === before.key;
   const expected = (/** @type {string} */ name) => before.typed[name] ?? before.shown[name];
   const differs = (/** @type {string} */ name) =>
