@@ -215,6 +215,26 @@ describe.each(VIEWPORTS)("move sheet after a drop on a middle slot at $width px"
     expect(Math.abs(gap)).toBeLessThanOrEqual(1);
   });
 
+  // The sheet scrolls the list to `offsetTop` of the picked slot. That is the slot's place in the
+  // list only while the list is the offset parent of its slots (`position: relative`). The scroll
+  // into view that follows would hide a wrong value at the end, so the value is checked itself.
+  it("measures the offset of a slot from the top of the list", async () => {
+    const page = await openSheet(viewport, MIDDLE_SLOT);
+    const { offsetTop, placeInList } = await page.evaluate<{
+      offsetTop: number;
+      placeInList: number;
+    }>(`(() => {
+      const list = document.querySelector(".move-slot-list");
+      const slot = document.querySelector(".move-slot:has(input:checked)");
+      return {
+        offsetTop: slot.offsetTop,
+        placeInList:
+          slot.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop,
+      };
+    })()`);
+    expect(Math.abs(offsetTop - placeInList)).toBeLessThanOrEqual(1);
+  });
+
   it("shows the picked mode and the picked slot", async () => {
     const page = await openSheet(viewport, MIDDLE_SLOT);
     for (const selector of [".move-mode:has(input:checked)", ".move-slot:has(input:checked)"]) {
