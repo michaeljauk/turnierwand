@@ -71,7 +71,14 @@ import {
 } from "./detail/row-input.js";
 import { readHelperForm, writeHelperForm } from "./detail/helper-form.js";
 import { freshRowOf, markTyped, overOf, readRowInput, writeRowInput } from "./detail/row-dom.js";
-import { chainAfter, createRowGuard, planSend, rowCue, startChain } from "./detail/row-guard.js";
+import {
+  chainAfter,
+  createRowGuard,
+  planSend,
+  rowCue,
+  startChain,
+  undoNamedAfter,
+} from "./detail/row-guard.js";
 import {
   arrangeSettings,
   connectionLabels,
@@ -1588,15 +1595,20 @@ const offersPenalties = (m) =>
  * The organiser may have left the step while a command was on its way: then
  * the page redraws as for a change from outside, which leaves a form step alone. "Gespeichert."
  * comes last and only if no notice to check came up meanwhile (`checkNotices`): a dropped entry,
- * or a conflict or refusal of another row's command during this run. Answers the chain after the
- * last command when the room took every command, else null.
+ * or a conflict or refusal of another row's command during this run. Each answer status updates
+ * what the row remembers of a failed undo (`undoNamedAfter`). Answers the chain after the last
+ * command when the room took every command, else null.
  */
 async function sendFromRow(commands, chain) {
   const noticesBefore = checkNotices;
   let at = chain;
   for (const [sent, command] of commands.entries()) {
     const plan = planSend(at, command);
-    const body = await send(plan.command, { quiet: true, expectedVersion: plan.expectedVersion });
+    const body = await send(plan.command, {
+      quiet: true,
+      expectedVersion: plan.expectedVersion,
+      onStatus: (status) => rememberUndo(command.matchId, undoNamedAfter(plan.command, status)),
+    });
     if (body) {
       at = chainAfter(at, plan.command, body);
       saveRowInput(command.matchId, plan.command, at.basis === body ? body : null);
@@ -1647,32 +1659,45 @@ const rowGuard = createRowGuard({
 });
 
 /**
+ * The entry a failed undo of each results row named, by match id (`undoNamedAfter`). It lives as
+ * long as the page: a reload draws the room's state, and the room refuses a stale name anyway.
+ */
+const undoNamed = new Map();
+
+/** Keeps or ends what a results row remembers of a failed undo. */
+function rememberUndo(matchId, entryVersion) {
+  if (entryVersion === null) undoNamed.delete(matchId);
+  else undoNamed.set(matchId, entryVersion);
+}
+
+/**
  * The click handler of a results row button. `commands` reads the row at the click, so a click
  * during the wait sends what the row showed at that click. A click that finds the row idle starts
- * the run with the version of the state the organiser saw in the row (`seenVersion`).
+ * the run at once, in the click, with the version of the state the organiser saw in the row
+ * (`seenVersion`) and the entry a failed undo of the row named.
  */
 const rowAction = (matchId, commands) => () => {
   const planned = commands();
   if (planned === null) return Promise.resolve("ignored");
-  const seen = seenVersionOf(matchId);
   return rowGuard.run(matchId, planned, (list, chain) =>
-    sendFromRow(list, chain ?? startChain(seen)),
+    sendFromRow(list, chain ?? startChain(seenVersionOf(matchId), undoNamed.get(matchId) ?? null)),
   );
 };
 
 /**
  * The version of the state the organiser saw in a results row (`seenVersion`). It starts from the
  * version the row was drawn with, not from the version the page holds: the answer to a command of
- * another row can bring a newer state, and this row shows it only after that row's run ends.
+ * another row can bring a newer state, and this row shows it only after that row's run ends. Only
+ * a click on a button of the row asks, so the row is there. That newer state can lack the match
+ * (another device changed the plan): then the row's own version is the bound, and the room
+ * refuses a command for a match it does not hold.
  */
 function seenVersionOf(matchId) {
   const row = matchRow(matchId);
   const match = snap.matches.find((m) => m.id === matchId);
-  if (!row || !match) return snap.version;
-  const { over } = readRowInput(row, null);
   return seenVersion({
-    over,
-    state: inputValuesOf(match),
+    over: readRowInput(row, null).over,
+    state: match ? inputValuesOf(match) : {},
     version: Number(row.dataset.version),
   });
 }

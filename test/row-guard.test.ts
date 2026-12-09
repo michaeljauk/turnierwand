@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   chainAfter,
   createRowGuard,
+  definiteAnswer,
   planSend,
   rowCue,
   startChain,
+  undoNamedAfter,
   versionChecked,
 } from "../public/js/detail/row-guard.js";
 import { resultCommandSchema } from "../src/room/commands";
@@ -240,6 +242,24 @@ describe("the version of a command that waits in a row", () => {
     expect(planSend(startChain(10), undo).command).toEqual({ ...undo, entryVersion: 10 });
   });
 
+  it("names the entry a failed undo named in the first undo of the next run", () => {
+    // The first tap named 10; a live redraw then drew the row at 12 with a helper's goal.
+    expect(planSend(startChain(12, 10), undo).command).toEqual({ ...undo, entryVersion: 10 });
+  });
+
+  it("names the older version when the row's seen version is older than the failed undo's", () => {
+    expect(planSend(startChain(9, 10), undo).command).toEqual({ ...undo, entryVersion: 9 });
+  });
+
+  it("names the last answer, not the failed undo's entry, in an undo after a command of the run", () => {
+    const chain = chainAfter(startChain(12, 10), score, { version: 13 });
+    expect(planSend(chain, undo).command).toEqual({ ...undo, entryVersion: 13 });
+  });
+
+  it("sends a score with the seen version also when the row remembers a failed undo", () => {
+    expect(planSend(startChain(12, 10), score)).toEqual({ command: score, expectedVersion: 12 });
+  });
+
   it("sends a score after a first undo with the version of the undo's answer", () => {
     expect(chainOf(undo).basis).toEqual({ version: 11 });
     expect(planSend(chainOf(undo), score)).toMatchObject({ expectedVersion: 11 });
@@ -256,5 +276,38 @@ describe("the version of a command that waits in a row", () => {
       .map((option) => option.shape.type.value);
     expect(types.filter((type) => versionChecked({ type }))).toEqual(withVersion);
     expect(versionChecked({ type: "undo", entryVersion: 11 })).toBe(true);
+  });
+});
+
+describe("what a results row remembers of a failed undo", () => {
+  const undo = { type: "undo", matchId: "m1", entryVersion: 10 };
+  const score = { type: "setScore", matchId: "m1", score: { home: 3, away: 1 } };
+
+  it.each([
+    ["400 without the room", 400],
+    ["a network error or a lost answer", 0],
+    ["a server error", 500],
+  ])("keeps the entry an undo named after %s", (_, status) => {
+    expect(undoNamedAfter(undo, status)).toBe(10);
+  });
+
+  it.each([
+    ["200: the room took the undo", 200],
+    ["409: the room refused it", 409],
+  ])("forgets it after %s", (_, status) => {
+    expect(undoNamedAfter(undo, status)).toBeNull();
+  });
+
+  it.each([0, 200, 400, 409])(
+    "forgets it when another command of the row went out (%i)",
+    (status) => {
+      expect(undoNamedAfter(score, status)).toBeNull();
+      expect(undoNamedAfter({ type: "finishMatch" }, status)).toBeNull();
+    },
+  );
+
+  it("counts only 200 and 409 as an answer that tells what the room did", () => {
+    const statuses = [0, 200, 400, 401, 403, 409, 422, 500, 503];
+    expect(statuses.filter(definiteAnswer)).toEqual([200, 409]);
   });
 });

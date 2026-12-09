@@ -36,6 +36,13 @@ function senderFor(
 }
 
 describe("send a command", () => {
+  it.each([200, 409, 400, 0])("tells the caller the status %i of the answer", async (status) => {
+    const page = senderFor([{ status, body: { version: 6, code: "undoStale" } }]);
+    const heard: number[] = [];
+    await page.send({ type: "undo" }, { onStatus: (s) => heard.push(s) });
+    expect(heard).toEqual([status]);
+  });
+
   it("sends the version the page holds", async () => {
     const page = senderFor([{ status: 200, body: { version: 6 } }]);
     await page.send({ type: "setTeams" });

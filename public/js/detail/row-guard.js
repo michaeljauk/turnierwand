@@ -98,10 +98,12 @@ export function createRowGuard({ onChange = () => {} } = {}) {
  *   basis: RowAnswer | null,
  *   checked: boolean,
  *   seenVersion: number,
+ *   undoNamed: number | null,
  * }} Chain The commands a row sent in one run of the guard: the last answer, the last answer up to
- *   which the room checked the version of every command (`basis`), whether that is still true, and
- *   the version of the state the organiser saw in the row at the click that started the run
- *   (`seenVersion` in row-input.js).
+ *   which the room checked the version of every command (`basis`), whether that is still true, the
+ *   version of the state the organiser saw in the row at the click that started the run
+ *   (`seenVersion` in row-input.js), and the entry an earlier undo of the row named when its
+ *   answer did not tell whether the room took it (`undoNamedAfter`).
  */
 
 /**
@@ -120,26 +122,30 @@ export const versionChecked = (command) =>
  * The chain of a click that found its row idle.
  *
  * @param {number} seenVersion The version of the state the organiser saw in the row at the click.
+ * @param {number | null} [undoNamed] What the row remembers of a failed undo (`undoNamedAfter`).
  * @returns {Chain}
  */
-export const startChain = (seenVersion) => ({
+export const startChain = (seenVersion, undoNamed = null) => ({
   last: null,
   basis: null,
   checked: true,
   seenVersion,
+  undoNamed,
 });
 
 /**
  * How the next command of a row goes out. An undo names the entry of the last answer, or the seen
- * version when it is the first command of the run. The room takes back the newest entry of the
- * match only when it is the named one or the match did not change after the named version, so it
- * does not take back a later entry of another device that the row did not show. A versioned
- * command goes with the version of `basis`: its answer holds only what the organiser saw and sent,
- * because the room checked every command up to it. Without a basis it goes with the seen version
- * of the click that started the run. An answer after an unchecked command (Anpfiff, Abpfiff) can
- * hold a change from another device that the organiser never saw, so its version would let a
- * waiting score overwrite that change. The cost is one refusal of the organiser's own chain, and a
- * retry saves it.
+ * version when it is the first command of the run. A first undo after a failed undo of the row
+ * names the older of the seen version and the entry the failed undo named: a retap means the entry
+ * of the first tap, not a goal that a live redraw drew meanwhile. The room takes back the newest
+ * entry of the match only when it is the named one or the match did not change after the named
+ * version, so it does not take back a later entry of another device that the row did not show. A
+ * versioned command goes with the version of `basis`: its answer holds only what the organiser saw
+ * and sent, because the room checked every command up to it. Without a basis it goes with the seen
+ * version of the click that started the run. An answer after an unchecked command (Anpfiff,
+ * Abpfiff) can hold a change from another device that the organiser never saw, so its version
+ * would let a waiting score overwrite that change. The cost is one refusal of the organiser's own
+ * chain, and a retry saves it.
  *
  * @param {Chain} chain
  * @param {RowCommand} command
@@ -148,10 +154,49 @@ export function planSend(chain, command) {
   return {
     command:
       command.type === "undo"
-        ? { ...command, entryVersion: chain.last?.version ?? chain.seenVersion }
+        ? { ...command, entryVersion: chain.last?.version ?? firstUndoVersion(chain) }
         : command,
     expectedVersion: chain.basis?.version ?? chain.seenVersion,
   };
+}
+
+/**
+ * The version a first undo of a run names: the seen version, or the entry a failed undo of the row
+ * named when that is older.
+ *
+ * @param {Chain} chain
+ */
+const firstUndoVersion = ({ seenVersion, undoNamed }) =>
+  undoNamed === null ? seenVersion : Math.min(seenVersion, undoNamed);
+
+/**
+ * True when an answer tells for sure what the room did with a command: it took it (200) or
+ * refused it (409). A 400, a network error, a lost answer or a server error does not: a proxy can
+ * answer 400 without the room, and the room can take a command whose answer gets lost.
+ *
+ * @param {number} status The HTTP status of the answer, 0 for no answer.
+ */
+export const definiteAnswer = (status) => status === 200 || status === 409;
+
+/**
+ * What a results row remembers after one of its commands went out with this answer status: the
+ * entry an undo named when the answer does not tell whether the room took it, else nothing. The
+ * next first undo of the row names that entry again (`planSend`). The room then takes it back
+ * only while it is still the newest entry of the match and nothing changed the match since. After
+ * a later entry, or when the room already took it back, the room refuses the undo as stale, and
+ * the page shows the conflict notice and draws the row. The memory ends after a definite answer:
+ * after 200 the entry is gone and the row shows the room's state, after 409 the conflict notice
+ * told the organiser to check the row, so the next tap may take back what the row now shows. It
+ * also ends when another command of the row goes out: the organiser then acts on what the row
+ * shows, and an own entry after the remembered one would make every later undo stale.
+ *
+ * @param {RowCommand} command The command as `planSend` sent it.
+ * @param {number} status
+ * @returns {number | null}
+ */
+export function undoNamedAfter(command, status) {
+  if (command.type !== "undo" || definiteAnswer(status)) return null;
+  return command.entryVersion ?? null;
 }
 
 /**
