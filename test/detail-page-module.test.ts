@@ -572,7 +572,7 @@ describe("overview on the tournament day", () => {
   it("keeps a typed score and the focus in a match that another device did not change", async () => {
     const page = await openAdmin({ day: true, step: "results", match: "m2" });
     const home = scoreField(page, "m2", "s-home");
-    home.value = "3";
+    home.type("3");
     home.focus();
     page.liveChange(startMatchFour);
     expect(rowOf(page, "m4")?.attrs.class).toBe("live");
@@ -584,7 +584,7 @@ describe("overview on the tournament day", () => {
 
   it("keeps a typed score in a row that does not have the focus", async () => {
     const page = await openAdmin({ day: true, step: "results", match: "m2" });
-    scoreField(page, "m2", "s-home").value = "3";
+    scoreField(page, "m2", "s-home").type("3");
     FakeNode.focused = null;
     page.liveChange(startMatchFour);
     expect(scoreField(page, "m2", "s-home").value).toBe("3");
@@ -622,7 +622,7 @@ describe("overview on the tournament day", () => {
   it("shows a match that finished on another device as final and drops a typed score with a notice", async () => {
     const page = await openAdmin({ day: true, step: "results", match: "m2" });
     const home = scoreField(page, "m2", "s-home");
-    home.value = "3";
+    home.type("3");
     home.focus();
     page.liveChange((next) => {
       next.matches[1] = {
@@ -642,7 +642,7 @@ describe("overview on the tournament day", () => {
 
   it("shows no notice for the organiser's own save that comes back before the answer", async () => {
     const page = await openAdmin({ day: true, step: "results", match: "m2" });
-    scoreField(page, "m2", "s-home").value = "3";
+    scoreField(page, "m2", "s-home").type("3");
     page.duringCommand(() => {
       page.liveChange((next) => {
         next.matches[1] = { ...next.matches[1], score: { home: 3, away: 0 } } as never;
@@ -656,7 +656,7 @@ describe("overview on the tournament day", () => {
 
   it("tells a typed score that another device replaced while its typed half happens to match", async () => {
     const page = await openAdmin({ day: true, step: "results", match: "m2" });
-    scoreField(page, "m2", "s-home").value = "2";
+    scoreField(page, "m2", "s-home").type("2");
     page.liveChange((next) => {
       next.matches[1] = { ...next.matches[1], score: { home: 2, away: 1 } } as never;
     });
@@ -668,7 +668,7 @@ describe("overview on the tournament day", () => {
 
   it("shows no notice for the own save of a score typed with a leading zero", async () => {
     const page = await openAdmin({ day: true, step: "results", match: "m2" });
-    scoreField(page, "m2", "s-home").value = "03";
+    scoreField(page, "m2", "s-home").type("03");
     page.duringCommand(() => {
       page.liveChange((next) => {
         next.matches[1] = { ...next.matches[1], score: { home: 3, away: 0 } } as never;
@@ -681,8 +681,8 @@ describe("overview on the tournament day", () => {
 
   it("names the matches of several dropped entries in the plural", async () => {
     const page = await openAdmin({ day: true, step: "results", change: startMatchFour });
-    scoreField(page, "m2", "s-home").value = "5";
-    scoreField(page, "m4", "s-home").value = "6";
+    scoreField(page, "m2", "s-home").type("5");
+    scoreField(page, "m4", "s-home").type("6");
     page.liveChange((next) => {
       for (const index of [1, 3]) {
         next.matches[index] = {
@@ -708,7 +708,7 @@ describe("overview on the tournament day", () => {
       match: "m2",
       change: withShootouts,
     });
-    scoreField(page, "m2", "p-home").value = "4";
+    scoreField(page, "m2", "p-home").type("4");
     page.liveChange((next) => {
       next.state.settings.tiebreakOrder = ["points", "goalDifference", "lots"];
     });
@@ -1190,10 +1190,10 @@ describe("a command in one results row", () => {
       match: "m2",
       change: startMatchFour,
     });
-    scoreField(page, "m4", "s-home").value = "2";
-    scoreField(page, "m4", "s-away").value = "1";
+    scoreField(page, "m4", "s-home").type("2");
+    scoreField(page, "m4", "s-away").type("1");
     scoreField(page, "m4", "s-home").focus();
-    scoreField(page, "m2", "s-home").value = "3";
+    scoreField(page, "m2", "s-home").type("3");
     return page;
   }
 
@@ -1304,8 +1304,8 @@ describe("a command in one results row", () => {
           next.state.settings.tiebreakOrder.push("penalties");
         },
       });
-      scoreField(page, "m4", "s-home").value = "2";
-      scoreField(page, "m4", "s-away").value = "1";
+      scoreField(page, "m4", "s-home").type("2");
+      scoreField(page, "m4", "s-away").type("1");
       scoreField(page, "m4", "s-home").focus();
       // The answer carries the change; no frame arrives.
       page.duringCommand(() =>
@@ -1341,8 +1341,8 @@ describe("a command in one results row", () => {
       match: "m2",
       change: startMatchFour,
     });
-    scoreField(page, "m4", "s-home").value = "2";
-    scoreField(page, "m4", "s-away").value = "1";
+    scoreField(page, "m4", "s-home").type("2");
+    scoreField(page, "m4", "s-away").type("1");
     return page;
   }
 
@@ -1369,7 +1369,7 @@ describe("a command in one results row", () => {
 
   it("leaves a form that the organiser opened while the command was on its way", async () => {
     const page = await openAdmin({ day: true, step: "results", match: "m2" });
-    scoreField(page, "m2", "s-home").value = "3";
+    scoreField(page, "m2", "s-home").type("3");
     let typed: FakeNode | undefined;
     page.duringCommand(() => {
       page.document.dispatchEvent(
@@ -1389,7 +1389,7 @@ describe("a command in one results row", () => {
 
   it("shows the change that came only in the answer on an overview opened during the command", async () => {
     const page = await openAdmin({ day: true, step: "results", match: "m2" });
-    scoreField(page, "m2", "s-home").value = "3";
+    scoreField(page, "m2", "s-home").type("3");
     page.duringCommand(() => {
       page.document.dispatchEvent(
         new CustomEvent("turnierwand:open-step", { detail: { step: "home" } }),
@@ -1415,7 +1415,7 @@ describe("a command in one results row", () => {
 
   it("keeps a helper label that the organiser typed while a results command was on its way", async () => {
     const page = await openAdmin({ day: true, step: "results", match: "m2" });
-    scoreField(page, "m2", "s-home").value = "3";
+    scoreField(page, "m2", "s-home").type("3");
     page.duringCommand(() => {
       page.document.dispatchEvent(
         new CustomEvent("turnierwand:open-step", { detail: { step: "helpers" } }),
@@ -1439,7 +1439,7 @@ describe("a command in one results row", () => {
         next.matches[1] = { ...next.matches[1], score: { home: 1, away: 1 } } as never;
       },
     });
-    scoreField(page, "m2", "s-away").value = "";
+    scoreField(page, "m2", "s-away").type("");
     page.duringCommand(() => {
       page.liveChange((next) => {
         next.matches[1] = { ...next.matches[1], score: { home: 1, away: 0 } } as never;

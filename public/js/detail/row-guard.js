@@ -35,6 +35,17 @@ export function createRowGuard({ onChange = () => {} } = {}) {
     /** True while a command of the row is on its way. @param {string} key */
     busy: (key) => rows.has(key),
     /**
+     * The commands of the row that are on their way or wait to go out.
+     *
+     * @param {string} key
+     * @returns {T[]}
+     */
+    pending: (key) => {
+      const row = rows.get(key);
+      if (!row) return [];
+      return row.next === null ? [row.sending] : [row.sending, row.next];
+    },
+    /**
      * Sends the commands of a click with `perform`, which answers the room's answer when the room
      * took them, and a falsy value when it refused them. During the wait, a click with the same
      * commands as those on their way is ignored, and a click with other commands replaces the
@@ -89,7 +100,7 @@ export function createRowGuard({ onChange = () => {} } = {}) {
  *   clickVersion: number,
  * }} Chain The commands a row sent in one run of the guard: the last answer, the last answer up to
  *   which the room checked the version of every command (`basis`), whether that is still true, and
- *   the version the page held at the click that started the run.
+ *   the version of the state the organiser saw at the click that started the run (`seenVersion`).
  */
 
 /**
@@ -107,7 +118,7 @@ export const versionChecked = (command) =>
 /**
  * The chain of a click that found its row idle.
  *
- * @param {number} clickVersion The version the page held at the click.
+ * @param {number} clickVersion The version of the state the organiser saw at the click.
  * @returns {Chain}
  */
 export const startChain = (clickVersion) => ({
@@ -124,8 +135,7 @@ export const startChain = (clickVersion) => ({
  * command up to it. Without a basis it goes with the version of the click that started the run. An
  * answer after an unchecked command (Anpfiff, Abpfiff) can hold a change from another device that
  * the organiser never saw, so its version would let a waiting score overwrite that change. The cost
- * is one refusal of the organiser's own chain, and a retry saves it. `basis` also names the values
- * the row builds on after a refusal (`keptForRetry`).
+ * is one refusal of the organiser's own chain, and a retry saves it.
  *
  * @param {Chain} chain
  * @param {RowCommand} command
@@ -137,7 +147,6 @@ export function planSend(chain, command) {
         ? { ...command, entryVersion: chain.last.version }
         : command,
     expectedVersion: chain.basis?.version ?? chain.clickVersion,
-    basis: chain.basis,
   };
 }
 

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import fc from "fast-check";
 import { problemsState } from "../public/js/publish-problems.js";
 import { issueItems } from "../public/js/error-text.js";
 import { logoValidity, revealInvalid } from "../public/js/settings-form.js";
@@ -10,6 +11,7 @@ import { needsWinner } from "../public/js/match-rules.js";
 import { call, command, signInAs, setUpCup } from "./helpers/api";
 import { adminState, helperCommand, levelKnockout, playGroups } from "./helpers/cup";
 import { FakeDocument, FakeNode } from "./helpers/fake-dom";
+import { SEED } from "./property/support";
 
 /**
  * The organiser page runs as a module against a small fake page, with the network in the test's
@@ -1151,8 +1153,8 @@ describe("Abpfiff of a results row with a typed score", () => {
   const inputOf = (page: Page, name: string, id = "m1") =>
     rowOf(page, id).find((n) => n.attrs.name === name)[0]!;
   const type = (page: Page, home: string, away: string, id = "m1") => {
-    inputOf(page, "s-home", id).value = home;
-    inputOf(page, "s-away", id).value = away;
+    inputOf(page, "s-home", id).type(home);
+    inputOf(page, "s-away", id).type(away);
   };
   const shown = (page: Page) => [inputOf(page, "s-home").value, inputOf(page, "s-away").value];
   const kinds = (page: Page) => page.sent.map((c) => c.type);
@@ -1256,6 +1258,16 @@ describe("Abpfiff of a results row with a typed score", () => {
     await page.button("Abpfiff")?.fire("click");
     expect(kinds(page)).toEqual(["finishMatch"]);
     expect(page.room.matches[0]).toMatchObject({ status: "final", score: { home: 2, away: 1 } });
+  });
+
+  it("shows a helper's goal without a notice in a field the organiser typed back to its value", async () => {
+    const page = await openResults();
+    inputOf(page, "s-home").type("3");
+    inputOf(page, "s-home").type("1");
+    page.room.helperGoal("m1", "home");
+    page.liveUpdate();
+    expect(page.notice()).toBe("");
+    expect(shown(page)).toEqual(["2", "1"]);
   });
 
   it("does not end the match when a helper's goal the page has not seen yet makes the typed score stale", async () => {
@@ -1504,7 +1516,7 @@ describe("Abpfiff of a results row with a typed score", () => {
 
     it("shows a helper's goal on the half the organiser did not type after a conflict, and a retry keeps it", async () => {
       const page = await openResults();
-      inputOf(page, "s-home").value = "4";
+      inputOf(page, "s-home").type("4");
       page.room.meanwhile = () => {
         page.room.meanwhile = null;
         page.room.helperGoal("m1", "away");
@@ -1930,8 +1942,8 @@ describe("a results row against the real room behind the Worker", () => {
       hooks,
       sent,
       type: (home: string, away?: string) => {
-        inputOf("s-home").value = home;
-        if (away !== undefined) inputOf("s-away").value = away;
+        inputOf("s-home").type(home);
+        if (away !== undefined) inputOf("s-away").type(away);
       },
       click: (label: string) =>
         row()
@@ -2037,7 +2049,7 @@ describe("a results row against the real room behind the Worker", () => {
     p.type("100");
     let queued: Promise<void> | undefined;
     p.hooks.before = first(async () => {
-      // The goal resets the row while nothing waits; the organiser types again on the new state.
+      // The goal is drawn while the typed 100 is on its way; the organiser types 3 over it.
       await p.helperGoal("away");
       await p.liveUpdate();
       p.type("3");
@@ -2052,6 +2064,98 @@ describe("a results row against the real room behind the Worker", () => {
     p.hooks.before = null;
     await p.click("Ergebnis setzen");
     expect(await p.score()).toEqual({ home: 3, away: 2 });
+  });
+
+  it.each([
+    ["the room refuses the queued score as a conflict", false],
+    ["the queued score gets no answer", true],
+  ])(
+    "keeps a second helper's goal after a retry when the row was drawn fresh during the first save and %s",
+    async (_, offline) => {
+      const p = await openReal();
+      p.type("2");
+      let queued: Promise<void> | undefined;
+      p.hooks.after = first(async () => {
+        // The room took 2:0; before the page reads the answer, a helper's goal is drawn live.
+        await p.helperGoal("away");
+        await p.liveUpdate();
+        // The organiser sees 2:1 and changes only the home half.
+        p.type("3");
+        queued = p.click("Ergebnis setzen");
+        await p.helperGoal("away");
+        await p.liveUpdate();
+      });
+      let commands = 0;
+      if (offline) p.hooks.fail = () => (++commands === 2 ? "before" : null);
+      await p.click("Ergebnis setzen");
+      await queued;
+      expect(await p.score()).toEqual({ home: 2, away: 2 });
+      expect(p.shown()).toEqual(["3", "2"]);
+      if (!offline) expect(p.notice()).toContain(CONFLICT);
+      p.hooks.after = p.hooks.fail = null;
+      await p.click("Ergebnis setzen");
+      expect(await p.score()).toEqual({ home: 3, away: 2 });
+    },
+  );
+
+  it.each([
+    ["gets no answer", "network"],
+    ["is refused as invalid", "400"],
+  ] as [string, Ending][])(
+    "asks again before a retry replaces a helper's goal on the typed half when the first command %s",
+    async (_, ending) => {
+      const p = await openReal();
+      p.type(ending === "400" ? "100" : "2");
+      let queued: Promise<void> | undefined;
+      p.hooks.before = first(async () => {
+        p.type("3");
+        queued = p.click("Ergebnis setzen");
+        // The goal lands on the half the organiser typed; the row keeps the typed 3 over it.
+        await p.helperGoal("home");
+        await p.liveUpdate();
+      });
+      let failed = false;
+      if (ending === "network") {
+        p.hooks.fail = () => {
+          if (failed) return null;
+          failed = true;
+          return "before";
+        };
+      }
+      await p.click("Ergebnis setzen");
+      await queued;
+      expect(await p.score()).toEqual({ home: 1, away: 0 });
+      expect(p.shown()).toEqual(["3", "0"]);
+      p.hooks.before = p.hooks.fail = null;
+      await p.click("Ergebnis setzen");
+      expect(await p.score()).toEqual({ home: 1, away: 0 });
+      expect(p.notice()).toContain(CONFLICT);
+      expect(p.shown()).toEqual(["3", "0"]);
+      await p.click("Ergebnis setzen");
+      expect(await p.score()).toEqual({ home: 3, away: 0 });
+    },
+  );
+
+  it("saves at the next tap after a conflict on the typed half", async () => {
+    const p = await openReal();
+    p.type("3");
+    await p.helperGoal("home");
+    await p.click("Ergebnis setzen");
+    expect(p.notice()).toContain(CONFLICT);
+    expect(p.shown()).toEqual(["3", "0"]);
+    await p.click("Ergebnis setzen");
+    expect(await p.score()).toEqual({ home: 3, away: 0 });
+  });
+
+  it("shows a helper's goal on a half whose typed value was saved", async () => {
+    const p = await openReal();
+    p.type("3");
+    await p.click("Ergebnis setzen");
+    expect(await p.score()).toEqual({ home: 3, away: 0 });
+    await p.helperGoal("home");
+    await p.liveUpdate();
+    expect(p.shown()).toEqual(["4", "0"]);
+    expect(p.notice()).toBe("Gespeichert.");
   });
 
   it.each([
@@ -2089,5 +2193,346 @@ describe("a results row against the real room behind the Worker", () => {
       await p.click("Ergebnis setzen");
       expect(await p.score()).toEqual({ home: 3, away: 1 });
     },
+  );
+});
+
+describe("two results rows against the real room behind the Worker, in random order", () => {
+  type Half = "home" | "away";
+  type Row = 0 | 1;
+  type Step =
+    | { kind: "type"; row: Row; half: Half; value: string }
+    | { kind: "tap"; row: Row }
+    | { kind: "goal"; row: Row; half: Half }
+    | { kind: "live" }
+    | { kind: "reach"; row: Row }
+    | { kind: "reply"; row: Row; lost: boolean }
+    | { kind: "drop"; row: Row };
+  const HALVES: Half[] = ["home", "away"];
+  const CONFLICT = "Jemand hat das Turnier inzwischen geändert.";
+  const RUNS = 40;
+  const PROPERTY_TIMEOUT = 240_000;
+
+  const row = fc.constantFrom<Row>(0, 1);
+  const half = fc.constantFrom<Half>(...HALVES);
+  /**
+   * The organiser types a half (100 is refused as invalid) or taps "Ergebnis setzen", a helper's
+   * goal reaches the room, the page draws the room's state, a command of a row reaches the room,
+   * the room's answer reaches the page or gets lost, or a command gets lost before the room.
+   */
+  const step: fc.Arbitrary<Step> = fc.oneof(
+    {
+      weight: 4,
+      arbitrary: fc.record({
+        kind: fc.constant("type" as const),
+        row,
+        half,
+        value: fc.constantFrom("0", "1", "2", "3", "5", "100"),
+      }),
+    },
+    { weight: 4, arbitrary: fc.record({ kind: fc.constant("tap" as const), row }) },
+    { weight: 3, arbitrary: fc.record({ kind: fc.constant("goal" as const), row, half }) },
+    { weight: 2, arbitrary: fc.record({ kind: fc.constant("live" as const) }) },
+    { weight: 3, arbitrary: fc.record({ kind: fc.constant("reach" as const), row }) },
+    {
+      weight: 3,
+      arbitrary: fc.record({
+        kind: fc.constant("reply" as const),
+        row,
+        lost: fc.boolean(),
+      }),
+    },
+    { weight: 1, arbitrary: fc.record({ kind: fc.constant("drop" as const), row }) },
+  );
+
+  type Command = { type: string; matchId: string; score?: Score };
+  /** A command of the page on its way: first to the room, then its answer back to the page. */
+  type Flight = {
+    command: Command;
+    path: string;
+    body: string;
+    resolve: (reply: unknown) => void;
+    reject: (error: Error) => void;
+    reply?: { status: number; text: string };
+  };
+
+  /**
+   * The organiser page on a cup with two live group matches in a room behind the real Worker. A
+   * command waits until the test lets it reach the room, and its answer waits until the test lets
+   * it reach the page; every other request goes through at once.
+   */
+  async function openPair() {
+    vi.resetModules();
+    const slug = `mix-${Math.random().toString(36).slice(2, 8)}`;
+    const { cookie } = await signInAs();
+    const { token } = await setUpCup(cookie, slug);
+    const ids = (await adminState(cookie, slug)).state.matches
+      .filter((m) => m.stageId === "groups")
+      .slice(0, 2)
+      .map((m) => m.id);
+    for (const matchId of ids) {
+      expect((await helperCommand(token, { type: "startMatch", matchId })).status).toBe(200);
+    }
+    const snapshot = await adminState(cookie, slug);
+    const flights: Flight[] = [];
+    let passing = 0;
+    vi.stubGlobal("fetch", async (path: string, init: { method?: string; body?: string }) => {
+      if (path.split("?")[0]!.endsWith("/commands")) {
+        return new Promise((resolve, reject) => {
+          const body = init.body ?? "{}";
+          flights.push({ command: JSON.parse(body) as Command, path, body, resolve, reject });
+        });
+      }
+      passing += 1;
+      try {
+        return await call(path, {
+          cookie,
+          method: init?.method,
+          ...(init?.body === undefined ? {} : { body: init.body }),
+        });
+      } finally {
+        passing -= 1;
+      }
+    });
+    const page = new FakeDocument({
+      ui: { locale: "de", ui: JSON.parse(uiCatalogJson("de")) },
+      data: {
+        "turnierwand-snapshot": snapshot,
+        "turnierwand-page": { slug, role: "admin" },
+      },
+    });
+    vi.stubGlobal("Node", FakeNode);
+    vi.stubGlobal("FormData", FakeFormData);
+    vi.stubGlobal("location", { pathname: `/admin/t/${slug}`, search: "?step=results" });
+    vi.stubGlobal("history", { pushState: () => {} });
+    vi.stubGlobal("window", { addEventListener: () => {} });
+    vi.stubGlobal("confirm", () => true);
+    vi.stubGlobal("document", page);
+    await import("../public/js/admin.js");
+    // Every notice the page shows, in order, also one that a later notice replaces at once.
+    const notices: string[] = [];
+    const text = Object.getOwnPropertyDescriptor(FakeNode.prototype, "textContent")!;
+    Object.defineProperty(page.slot("notice"), "textContent", {
+      get() {
+        return text.get!.call(this);
+      },
+      set(value: string) {
+        notices.push(value);
+        text.set!.call(this, value);
+      },
+    });
+    const stepNode = page.slot("step");
+    const rowNode = (i: Row) =>
+      stepNode.find((n) => n.tag === "tr" && n.attrs["data-match"] === ids[i])[0]!;
+    /** Lets the page run until it waits for the test: no request of its own is on its way. */
+    const settle = async () => {
+      for (let calm = 0; calm < 3;) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        calm = passing === 0 ? calm + 1 : 0;
+      }
+    };
+    return {
+      ids,
+      notices,
+      settle,
+      /** The command of a row that waits for the room (`reached` false) or for its answer. */
+      flightOf: (i: Row, reached: boolean) =>
+        flights.find((f) => f.command.matchId === ids[i] && (f.reply !== undefined) === reached),
+      land: (flight: Flight) => flights.splice(flights.indexOf(flight), 1),
+      pending: () => flights.length,
+      scores: async () => {
+        const matches = (await adminState(cookie, slug)).state.matches;
+        return ids.map((id) => {
+          const score = matches.find((m) => m.id === id)?.score;
+          return { home: score?.home ?? 0, away: score?.away ?? 0 };
+        });
+      },
+      inputOf: (i: Row, h: Half) => rowNode(i).find((n) => n.attrs.name === `s-${h}`)[0]!,
+      tap: (i: Row) =>
+        rowNode(i)
+          .find((n) => n.tag === "button" && n.text() === "Ergebnis setzen")[0]!
+          .fire("click"),
+      helperGoal: async (i: Row, side: Half) => {
+        const res = await helperCommand(token, { type: "goal", matchId: ids[i], side, delta: 1 });
+        expect(res.status).toBe(200);
+      },
+      liveUpdate: async () => live.onSnapshot?.(await adminState(cookie, slug)),
+      /** Lets a command reach the room and holds the room's answer. */
+      reach: async (flight: Flight) => {
+        const res = await call(flight.path, { cookie, method: "POST", body: flight.body });
+        flight.reply = { status: res.status, text: await res.text() };
+      },
+    };
+  }
+
+  type Origin = "typed" | "drawn";
+  /**
+   * Runs the steps, then lets every command reach the room and every answer reach the page, and
+   * lets the organiser tap each row three more times. Answers each helper goal that an organiser
+   * score replaced in the room although the organiser did not choose that value knowingly at the
+   * tap that sent the score: the half showed a value the page drew, not one the organiser typed,
+   * or the row neither showed the goal nor named it in a conflict notice between the goal and
+   * that tap.
+   */
+  async function lostGoals(steps: Step[]) {
+    const p = await openPair();
+    let t = 0;
+    const goals: { row: Row; half: Half; t: number; replaced: boolean }[] = [];
+    const taps: { row: Row; t: number; score: Score; origin: Record<Half, Origin> }[] = [];
+    // Where the value of each half comes from: the organiser's typing or a draw of the page.
+    const origin: Record<Half, Origin>[] = [
+      { home: "drawn", away: "drawn" },
+      { home: "drawn", away: "drawn" },
+    ];
+    const conflicts: { row: Row; t: number }[] = [];
+    const seen: Record<Half, number[]>[] = [
+      { home: [], away: [] },
+      { home: [], away: [] },
+    ];
+    const clicks: Promise<void>[] = [];
+    const lost: object[] = [];
+
+    const reach = async (i: Row) => {
+      const flight = p.flightOf(i, false);
+      if (!flight) return;
+      const before = (await p.scores())[i]!;
+      await p.reach(flight);
+      const sent = flight.command.score;
+      if (flight.command.type !== "setScore" || flight.reply?.status !== 200 || !sent) return;
+      const tap = taps
+        .filter((x) => x.row === i && x.score.home === sent.home && x.score.away === sent.away)
+        .at(-1);
+      for (const h of HALVES.filter((side) => before[side] !== sent[side])) {
+        for (const goal of goals.filter((g) => g.row === i && g.half === h && !g.replaced)) {
+          goal.replaced = true;
+          const known =
+            tap !== undefined &&
+            goal.t < tap.t &&
+            tap.origin[h] === "typed" &&
+            (conflicts.some((c) => c.row === i && goal.t < c.t && c.t <= tap.t) ||
+              seen[i]![h].some((at) => at >= goal.t && at < tap.t));
+          if (!known) lost.push({ goal, tap, sent, before });
+        }
+      }
+    };
+    const reply = async (i: Row, lostAnswer: boolean) => {
+      const flight = p.flightOf(i, true);
+      if (!flight) return;
+      p.land(flight);
+      p.notices.length = 0;
+      if (lostAnswer) flight.reject(new Error("offline"));
+      else {
+        const { status, text } = flight.reply!;
+        flight.resolve({ status, json: async () => JSON.parse(text) });
+      }
+      await p.settle();
+      if (p.notices.some((notice) => notice.includes(CONFLICT))) conflicts.push({ row: i, t });
+    };
+    const drop = async (i: Row) => {
+      const flight = p.flightOf(i, false);
+      if (!flight) return;
+      p.land(flight);
+      flight.reject(new Error("offline"));
+      await p.settle();
+    };
+    const tap = async (i: Row) => {
+      const score = {
+        home: Number(p.inputOf(i, "home").value),
+        away: Number(p.inputOf(i, "away").value),
+      };
+      taps.push({ row: i, t, score, origin: { ...origin[i]! } });
+      clicks.push(p.tap(i));
+      await p.settle();
+    };
+    /** Marks each half whose row shows the room's value now. */
+    const look = async () => {
+      const room = await p.scores();
+      for (const i of [0, 1] as Row[]) {
+        for (const h of HALVES) {
+          if (p.inputOf(i, h).value === String(room[i]![h])) seen[i]![h].push(t);
+        }
+      }
+    };
+    const run = async (s: Step) => {
+      t += 1;
+      const shownBefore = ([0, 1] as Row[]).map((i) =>
+        Object.fromEntries(HALVES.map((h) => [h, p.inputOf(i, h).value])),
+      );
+      if (s.kind === "type") p.inputOf(s.row, s.half).type(s.value);
+      if (s.kind === "tap") await tap(s.row);
+      if (s.kind === "goal") {
+        await p.helperGoal(s.row, s.half);
+        goals.push({ row: s.row, half: s.half, t, replaced: false });
+      }
+      if (s.kind === "live") {
+        await p.liveUpdate();
+        await p.settle();
+      }
+      if (s.kind === "reach") await reach(s.row);
+      if (s.kind === "reply") await reply(s.row, s.lost);
+      if (s.kind === "drop") await drop(s.row);
+      for (const i of [0, 1] as Row[]) {
+        for (const h of HALVES) {
+          if (p.inputOf(i, h).value === shownBefore[i]![h]) continue;
+          const typing = s.kind === "type" && s.row === i && s.half === h;
+          origin[i]![h] = typing ? "typed" : "drawn";
+        }
+      }
+      await look();
+    };
+    const drain = async () => {
+      for (let round = 0; p.pending() > 0 && round < 20; round += 1) {
+        for (const i of [0, 1] as Row[]) {
+          await run({ kind: "reach", row: i });
+          await run({ kind: "reply", row: i, lost: false });
+        }
+      }
+    };
+
+    for (const s of steps) await run(s);
+    await drain();
+    for (const i of [0, 1, 0, 1, 0, 1] as Row[]) {
+      await run({ kind: "tap", row: i });
+      await drain();
+    }
+    await Promise.allSettled(clicks);
+    return lost;
+  }
+
+  /**
+   * The room took a score, and before the page reads the answer a helper's goal is drawn, the
+   * organiser queues a second score, and a second goal is drawn. The room refuses the second score
+   * (409), or it gets lost before the room.
+   */
+  const secondGoalDuringQueue = (lost: boolean): Step[] => [
+    { kind: "type", row: 0, half: "home", value: "2" },
+    { kind: "tap", row: 0 },
+    { kind: "reach", row: 0 },
+    { kind: "goal", row: 0, half: "away" },
+    { kind: "live" },
+    { kind: "type", row: 0, half: "home", value: "3" },
+    { kind: "tap", row: 0 },
+    { kind: "goal", row: 0, half: "away" },
+    { kind: "live" },
+    { kind: "reply", row: 0, lost: false },
+    lost ? { kind: "drop", row: 0 } : { kind: "reach", row: 0 },
+    { kind: "reply", row: 0, lost: false },
+  ];
+
+  it(
+    "keeps every helper goal that the organiser did not see before the tap that replaced it",
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(fc.array(step, { minLength: 4, maxLength: 24 }), async (steps) => {
+          expect(await lostGoals(steps)).toEqual([]);
+        }),
+        {
+          seed: SEED,
+          numRuns: RUNS,
+          endOnFailure: true,
+          examples: [[secondGoalDuringQueue(false)], [secondGoalDuringQueue(true)]],
+        },
+      );
+    },
+    PROPERTY_TIMEOUT,
   );
 });

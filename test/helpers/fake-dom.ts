@@ -162,6 +162,15 @@ export class FakeNode {
   addEventListener(type: string, listener: (event: object) => unknown): void {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
   }
+  /**
+   * Types into a control as a person does: a new value fires `input`, as the browser does for
+   * each change; typing the value the control already shows fires nothing.
+   */
+  type(value: string): void {
+    if (this.value === value) return;
+    this.value = value;
+    void this.fire("input");
+  }
   /** Runs the listeners of an event, as the browser would, and waits for async ones. */
   async fire(type: string, event: object = {}): Promise<void> {
     const target = { target: this, preventDefault: () => {}, ...event };

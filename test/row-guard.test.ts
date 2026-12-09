@@ -133,6 +133,21 @@ describe("createRowGuard", () => {
     expect(await guard.run("m1", "score 3:1", async () => true)).toBe("sent");
   });
 
+  it("names the commands of a row on their way and waiting, and none for an idle row", async () => {
+    const guard = createRowGuard<string>();
+    const room = slowRoom();
+    expect(guard.pending("m1")).toEqual([]);
+    const first = guard.run("m1", "score 2:1", room.perform);
+    expect(guard.pending("m1")).toEqual(["score 2:1"]);
+    await guard.run("m1", "score 3:1", room.perform);
+    expect(guard.pending("m1")).toEqual(["score 2:1", "score 3:1"]);
+    await room.answer(true);
+    expect(guard.pending("m1")).toEqual(["score 3:1"]);
+    await room.answer(true);
+    await first;
+    expect(guard.pending("m1")).toEqual([]);
+  });
+
   it("runs another row while one row waits", async () => {
     const guard = createRowGuard<string>();
     const room = slowRoom();
@@ -192,19 +207,14 @@ describe("the version of a command that waits in a row", () => {
       startChain(10),
     );
 
-  it("sends the first command of a click with the version of the click, without a basis", () => {
-    expect(planSend(startChain(10), score)).toEqual({
-      command: score,
-      expectedVersion: 10,
-      basis: null,
-    });
+  it("sends the first command of a click with the version of the click", () => {
+    expect(planSend(startChain(10), score)).toEqual({ command: score, expectedVersion: 10 });
+    expect(startChain(10).basis).toBeNull();
   });
 
   it("sends a command after a checked answer with the version of that answer, as its basis", () => {
-    expect(planSend(chainOf(score), score)).toMatchObject({
-      expectedVersion: 11,
-      basis: { version: 11 },
-    });
+    expect(planSend(chainOf(score), score)).toMatchObject({ expectedVersion: 11 });
+    expect(chainOf(score).basis).toEqual({ version: 11 });
   });
 
   it.each([
@@ -212,14 +222,13 @@ describe("the version of a command that waits in a row", () => {
     ["Anpfiff", start],
     ["Rückgängig without a name", undo],
   ])("sends a score after %s with the version of the click, without a basis", (_, first) => {
-    expect(planSend(chainOf(first), score)).toMatchObject({ expectedVersion: 10, basis: null });
+    expect(planSend(chainOf(first), score)).toMatchObject({ expectedVersion: 10 });
+    expect(chainOf(first).basis).toBeNull();
   });
 
   it("keeps the last checked answer as the basis after an unchecked command", () => {
-    expect(planSend(chainOf(score, finish), score)).toMatchObject({
-      expectedVersion: 11,
-      basis: { version: 11 },
-    });
+    expect(planSend(chainOf(score, finish), score)).toMatchObject({ expectedVersion: 11 });
+    expect(chainOf(score, finish).basis).toEqual({ version: 11 });
     expect(planSend(chainOf(score, finish, score), score)).toMatchObject({ expectedVersion: 11 });
   });
 
