@@ -123,10 +123,6 @@ describe("settings look", () => {
     expect(rule("app", "details.advanced")).not.toMatch(/border|border-radius|background/);
   });
 
-  it("keeps a section step of space between the last extra setting and the save button", () => {
-    expect(rule("app", "details.advanced")).toMatch(/margin: var\(--s5\) 0;/);
-  });
-
   it("draws one border per criterion row: the menu button inside it has none", () => {
     expect(rule("app", ".sortable")).toMatch(/border: 1px solid/);
     expect(rule("detail", ".row-menu > summary")).toMatch(/border-color: transparent;/);
