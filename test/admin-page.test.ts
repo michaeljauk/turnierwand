@@ -3918,7 +3918,10 @@ describe("schedule step: moving a match", () => {
       shortLastSlot: { teams: 8, fields: 3, finalStage: false },
       knockout: { teams: 8, fields: 2, finalStage: true },
     };
-    /** How full the slots of one stage are: all, all but a shorter last one, or at least one slot with free fields. */
+    /**
+     * How full the slots of one stage are: all, all but a shorter last one, or at least one slot
+     * before the last with free fields (the last slot may be short in any plan).
+     */
     type SlotFill = "full" | "shortLast" | "gaps";
     /** The slot fill of each stage that a plan name promises. */
     const PLAN_SHAPES: Record<Plan, Record<string, SlotFill>> = {
@@ -3937,15 +3940,32 @@ describe("schedule step: moving a match", () => {
     ): string | undefined {
       const isFull = (size: number) => size === fields;
       const last = slotSizes.length - 1;
+      const beforeLast = slotSizes.slice(0, last);
       const holds = {
-        full: slotSizes.every(isFull),
-        shortLast: slotSizes.slice(0, last).every(isFull) && slotSizes[last]! < fields,
-        gaps: slotSizes.some((size) => size < fields),
+        full: slotSizes.length > 0 && slotSizes.every(isFull),
+        shortLast: slotSizes.length > 1 && beforeLast.every(isFull) && slotSizes[last]! < fields,
+        gaps: beforeLast.some((size) => !isFull(size)),
       }[fill];
       return holds
         ? undefined
         : `expected ${fill} slots on ${fields} fields, got [${slotSizes.join(",")}]`;
     }
+
+    describe("slotFillFault", () => {
+      it.each<{ fill: SlotFill; slotSizes: number[]; holds: boolean }>([
+        { fill: "full", slotSizes: [], holds: false },
+        { fill: "full", slotSizes: [3, 3, 3], holds: true },
+        { fill: "full", slotSizes: [3, 3, 1], holds: false },
+        { fill: "gaps", slotSizes: [3, 3, 1], holds: false },
+        { fill: "gaps", slotSizes: [3, 1, 3], holds: true },
+        { fill: "gaps", slotSizes: [], holds: false },
+        { fill: "shortLast", slotSizes: [1], holds: false },
+        { fill: "shortLast", slotSizes: [3, 3, 1], holds: true },
+        { fill: "shortLast", slotSizes: [3, 1, 3], holds: false },
+      ])("$fill on $slotSizes holds: $holds", ({ fill, slotSizes, holds }) => {
+        expect(slotFillFault(fill, slotSizes, 3) === undefined).toBe(holds);
+      });
+    });
 
     /** The number of matches in each slot of a stage, in time order. */
     function slotSizesOf(matches: { stageId: string; scheduledAt: string }[], stageId: string) {
