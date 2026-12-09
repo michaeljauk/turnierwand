@@ -1160,6 +1160,14 @@ describe("Abpfiff of a results row with a typed score", () => {
   const kinds = (page: Page) => page.sent.map((c) => c.type);
   const RESET = "Spiel {n} wurde geändert. Deine Eingabe dort wurde zurückgesetzt.";
 
+  it("turns browser autofill off on every score input of a results row", async () => {
+    const page = await openResults(knockout({ home: 1, away: 1 }));
+    const names = ["s-home", "s-away", "p-home", "p-away"];
+    expect(names.map((name) => inputOf(page, name).attrs.autocomplete)).toEqual(
+      names.map(() => "off"),
+    );
+  });
+
   it("saves the typed score and then ends the match with it", async () => {
     const page = await openResults();
     type(page, "2", "1");
