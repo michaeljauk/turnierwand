@@ -1132,17 +1132,6 @@ input[aria-invalid="true"] {
   color: var(--ink-2);
 }
 
-.move-foot {
-  display: flex;
-  flex: 0 1 auto;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.move-foot > .move-modes {
-  flex: none;
-}
-
 .move-confirm {
   position: sticky;
   bottom: 0;
@@ -1158,6 +1147,7 @@ input[aria-invalid="true"] {
 }
 
 .move-modes {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: var(--s1) var(--s4);

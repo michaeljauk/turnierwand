@@ -509,7 +509,7 @@ export const de: Messages = {
       gapNote:
         "Beim Verschieben rücken die Spiele dieser Phase ohne Lücke zusammen, auch Spiele, die du nicht verschiebst. Das lässt sich nicht rückgängig machen.",
       timingNote:
-        "Spielzeit, Pause oder {nouns} dieser Phase haben sich nach dem Spielplan geändert. Beim Verschieben bekommen alle Spiele dieser Phase Zeiten nach der neuen Einstellung, auch Spiele, die du nicht verschiebst. Das lässt sich nicht rückgängig machen.",
+        "Spielzeit, Pause oder Anzahl der {nouns} dieser Phase wurden geändert, nachdem der Spielplan erstellt wurde. Beim Verschieben bekommen alle Spiele dieser Phase Zeiten nach der neuen Einstellung, auch Spiele, die du nicht verschiebst. Das lässt sich nicht rückgängig machen.",
       pickSlot: "Wähle eine Zeit, dann siehst du hier, was sich ändert.",
       movedTo: "{match} spielt {at}.",
       othersChangeOne: "1 weiteres Spiel bekommt eine neue Zeit.",
@@ -529,7 +529,7 @@ export const de: Messages = {
       moveConflict:
         "Jemand hat das Turnier inzwischen geändert, darum ist nichts verschoben. Du siehst jetzt den aktuellen Plan.",
       undoConflict:
-        "Die Verschiebung bleibt: jemand hat das Turnier inzwischen geändert. Du siehst jetzt den aktuellen Plan.",
+        "Rückgängig ging nicht: jemand hat das Turnier inzwischen geändert. Du siehst jetzt den aktuellen Plan.",
       conflicts: "Konflikte",
       noConflicts: "Keine Konflikte.",
       participantOverlap: "Spiel {match}: ein Team spielt gleichzeitig Spiel {other}.",
@@ -597,7 +597,7 @@ export const de: Messages = {
         queued: "Wird gespeichert … Deine Änderung folgt.",
       },
       undoConflict:
-        "Rückgängig ging nicht: es gibt inzwischen einen neueren Eintrag. Die Zeile zeigt jetzt den aktuellen Stand.",
+        "Inzwischen gibt es einen neueren Eintrag, oder dein Rückgängig ist schon angekommen. Die Zeile zeigt jetzt den aktuellen Stand. Ein weiteres Rückgängig nimmt den neuesten Eintrag zurück, auch den eines Helfers.",
     },
     decisions: {
       lotsTitle: "Los",

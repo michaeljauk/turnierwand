@@ -1772,10 +1772,8 @@ describe("Abpfiff of a results row with a typed score", () => {
       expect(page.room.matches[0]).toMatchObject({ score: { home: 2, away: 2 } });
       // A refused undo says so in its own words: it neither counts with +1 and -1 like the
       // helper page nor asks to save again, because the row's own undo may have gone through.
-      expect(page.notice()).toBe(
-        "Rückgängig ging nicht: es gibt inzwischen einen neueren Eintrag. " +
-          "Die Zeile zeigt jetzt den aktuellen Stand.",
-      );
+      expect(page.notice()).toMatch(/neueren Eintrag, oder dein Rückgängig ist schon angekommen/);
+      expect(page.notice()).toMatch(/weiteres Rückgängig nimmt den neuesten Eintrag zurück/);
       expect(shown(page)).toEqual(["2", "2"]);
     });
   });
@@ -1966,7 +1964,7 @@ describe("a results row against the real room behind the Worker", () => {
   type Failure = "before" | "after" | "400" | null;
   const CONFLICT = "Jemand hat das Turnier inzwischen geändert.";
   /** The notice after the room refused an undo of the row: no helper words, no "save again". */
-  const UNDO_CONFLICT = "Rückgängig ging nicht: es gibt inzwischen einen neueren Eintrag.";
+  const UNDO_CONFLICT = "Inzwischen gibt es einen neueren Eintrag, oder dein Rückgängig ist schon";
   const isConflict = (n: string) => n.includes(CONFLICT) || n.includes(UNDO_CONFLICT);
 
   /**
@@ -3478,7 +3476,7 @@ describe("schedule step: moving a match", () => {
       expect(page.sent.at(-1)?.expectedVersion).toBe(11);
       expect(page.notice()).toBe(UNDO_CONFLICT);
       expect(page.notice()).toBe(
-        "Die Verschiebung bleibt: jemand hat das Turnier inzwischen geändert. " +
+        "Rückgängig ging nicht: jemand hat das Turnier inzwischen geändert. " +
           "Du siehst jetzt den aktuellen Plan.",
       );
       expect(roomTimes(page)).toEqual(["4 09:00", "5 09:12", "3 09:24", "1 09:36", "2 09:48"]);
@@ -3606,6 +3604,18 @@ describe("schedule step: moving a match", () => {
     await sortable()[to]?.fire("drop", { dataTransfer: transfer });
     await settle();
   }
+  /** Enter as the browser takes it: a button is clicked, a radio button submits its form. */
+  async function pressEnter() {
+    const target = FakeNode.focused;
+    if (target?.tag === "input" || target?.attrs.type === "submit") {
+      let form: FakeNode | null | undefined = target;
+      while (form && form.tag !== "form") form = form.parent;
+      await form?.fire("submit");
+    } else {
+      await target?.fire("click");
+    }
+    await settle();
+  }
   const picked = (dialog: FakeNode, name: string) =>
     radios(dialog, name)
       .filter((r) => r.checked)
@@ -3624,12 +3634,32 @@ describe("schedule step: moving a match", () => {
       expect(dialog?.find((n) => n.tag === "h2")[0]?.text()).toBe("Spiel 8 verschieben");
       expect(picked(dialog!, "slot")).toEqual(["1"]);
       expect(picked(dialog!, "mode")).toEqual(["insert"]);
-      expect(FakeNode.focused).toBe(radios(dialog!, "slot")[1]);
       expect(summary(dialog!)).toMatch(/^Spiel 8 spielt um 09:00 auf Feld 2\. \d+ weitere Spiele/);
       expect(changeLines(dialog!).length).toBeGreaterThan(2);
       expect(gapNote(dialog!)).toEqual([SCHEDULE.gapNote]);
       expect(page.sent).toEqual([]);
       expect(rows(page)).toEqual(plan(2, 8).map((m) => `${m.number} ${m.scheduledAt.slice(11)}`));
+    });
+
+    it("puts the focus on Abbrechen, so Enter after a drop sends nothing and closes the sheet", async () => {
+      const page = await openAdmin(gaps());
+      await drag(page, 7, 1);
+      expect(FakeNode.focused?.tag).toBe("button");
+      expect(FakeNode.focused?.text()).toBe("Abbrechen");
+      await pressEnter();
+      expect(page.sent).toEqual([]);
+      expect(sheet(page)).toBeUndefined();
+    });
+
+    it("scrolls the picked mode to above the confirm block, which covers the bottom of a short sheet", async () => {
+      const page = await openAdmin(gaps());
+      FakeNode.scrolledIntoView = null;
+      await drag(page, 7, 1);
+      const dialog = sheet(page)!;
+      const insert = radios(dialog, "mode").find((r) => r.value === "insert");
+      expect(FakeNode.scrolledIntoView).toBe(insert?.parent);
+      const form = dialog.find((n) => n.tag === "form")[0];
+      expect(form?.styleProperties["scroll-padding-bottom"]).toBe("0px");
     });
 
     it("saves the dropped order only at the confirm, and offers no undo", async () => {
@@ -3661,7 +3691,8 @@ describe("schedule step: moving a match", () => {
     it("opens the sheet with the timing note when only the timing changed after the plan", async () => {
       const page = await openAdmin(timing());
       const note =
-        "Spielzeit, Pause oder Felder dieser Phase haben sich nach dem Spielplan geändert. " +
+        "Spielzeit, Pause oder Anzahl der Felder dieser Phase wurden geändert, " +
+        "nachdem der Spielplan erstellt wurde. " +
         "Beim Verschieben bekommen alle Spiele dieser Phase Zeiten nach der neuen Einstellung, " +
         "auch Spiele, die du nicht verschiebst. Das lässt sich nicht rückgängig machen.";
       expect(gapNote(page.step)).toEqual([note]);

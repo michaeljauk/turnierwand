@@ -520,7 +520,7 @@ export const en = {
       gapNote:
         "Moving closes the gaps in this stage, also for matches you do not move. This cannot be undone.",
       timingNote:
-        "The match time, break or {nouns} of this stage changed after the schedule. Moving gives every match of this stage a time from the new setting, also matches you do not move. This cannot be undone.",
+        "The match time, break or number of {nouns} of this stage were changed after the schedule was made. Moving gives every match of this stage a time from the new setting, also matches you do not move. This cannot be undone.",
       pickSlot: "Choose a time to see what changes.",
       movedTo: "{match} plays {at}.",
       othersChangeOne: "1 more match gets a new time.",
@@ -540,7 +540,7 @@ export const en = {
       moveConflict:
         "Someone changed the tournament in the meantime, so nothing moved. You now see the current plan.",
       undoConflict:
-        "The move stays: someone changed the tournament in the meantime. You now see the current plan.",
+        "Undo did not work: someone changed the tournament in the meantime. You now see the current plan.",
       conflicts: "Conflicts",
       noConflicts: "No conflicts.",
       participantOverlap: "Match {match}: a team plays match {other} at the same time.",
@@ -609,7 +609,7 @@ export const en = {
         queued: "Saving … Your change follows.",
       },
       undoConflict:
-        "Undo did not work: there is a newer entry now. The row shows the current state.",
+        "There is a newer entry now, or your undo already arrived. The row shows the current state. Another undo takes back the newest entry, also a helper's.",
     },
     decisions: {
       lotsTitle: "Lots",
