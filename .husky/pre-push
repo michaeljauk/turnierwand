@@ -4,4 +4,10 @@ git rev-parse --verify --quiet origin/main >/dev/null || {
   echo "pre-push: origin/main is missing, run git fetch origin main" >&2
   exit 1
 }
+# A shallow clone can hold origin/main and HEAD without a common ancestor. `--changed` compares
+# origin/main...HEAD and fails with a git fatal then.
+git merge-base origin/main HEAD >/dev/null 2>&1 || {
+  echo "pre-push: origin/main and HEAD share no history in this clone, run git fetch --unshallow origin" >&2
+  exit 1
+}
 pnpm exec vitest run --changed origin/main --passWithNoTests --maxWorkers=2

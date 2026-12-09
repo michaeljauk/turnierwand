@@ -22,7 +22,14 @@ const startupFiles = [
 ];
 
 /** Other files: a change to one of them runs only the tests whose module graph reaches it. */
-const otherFiles = ["src/tournament-room.ts", "test/room.test.ts", ".husky/pre-push"];
+const otherFiles = [
+  "src/tournament-room.ts",
+  "test/room.test.ts",
+  ".husky/pre-push",
+  "node_modules/x/migrations/1.sql",
+  "src/migrations/1.sql",
+  `${MIGRATIONS_DIR}-old/1.sql`,
+];
 
 describe("vitest rerun triggers", () => {
   it("reads migrations at startup", () => {
