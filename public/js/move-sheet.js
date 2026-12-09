@@ -1,0 +1,332 @@
+// The sheet that moves one match to another slot of its stage: a dialog on a wide screen, a sheet
+// from the bottom on a phone (style sheet). It works from the snapshot the page drew, so it sends
+// no request of its own. Picking a slot shows what changes before anything is saved.
+//
+// Keyboard and screen readers: a modal `<dialog>` keeps the focus inside and closes on Escape;
+// the slots are radio buttons, so the arrow keys move between them and each step updates the
+// preview, whose summary sits in a polite live region. Closing gives the focus back to the button
+// that opened the sheet.
+
+import { conflictText } from "./conflict-text.js";
+import { fmt, h, participantName, t, teamName, timeOf } from "./core.js";
+import { fieldLabel, fieldNounOf, hasSeveralFields } from "./fields.js";
+import {
+  DEFAULT_MOVE_MODE,
+  MOVE_MODES,
+  keepsPlan,
+  moveChanges,
+  movedOrder,
+  newConflicts,
+  placesByMatch,
+  stageMatches,
+  teamsTwice,
+  withOrder,
+} from "./move-plan.js";
+import { onLeave } from "./page.js";
+
+/** The words of a match's state in the slot list; a planned match has none. */
+const STATUS_TEXT = { live: () => t.schedule.slotLive, final: () => t.schedule.slotFinal };
+
+/**
+ * The words for a place in the plan: `at` reads "um 10:40" in a sentence, `placeText` "10:40" in a
+ * list. With several fields both name the field too; with one field they name none.
+ *
+ * @param {{ matches: { field: number }[], tournament?: { fieldNoun?: string } }} snap
+ */
+export function placeWords(snap) {
+  const several = hasSeveralFields(snap.matches);
+  const noun = fieldNounOf(snap);
+  const parts = (place) => ({
+    time: timeOf(place.scheduledAt),
+    field: fieldLabel(t, noun, place.field),
+  });
+  return {
+    /** @param {{ scheduledAt: string, field: number }} place */
+    at: (place) =>
+      several ? fmt(t.schedule.atTimeOnField, parts(place)) : fmt(t.schedule.atTime, parts(place)),
+    /** @param {{ scheduledAt: string, field: number }} place */
+    placeText: (place) =>
+      several ? fmt(t.schedule.placeOnField, parts(place)) : timeOf(place.scheduledAt),
+  };
+}
+
+/**
+ * The toast of a saved move. It offers the undo only when the old order brings back every old
+ * time (`keepsPlan`); otherwise it says how many other matches got a new time, because the room
+ * closed the gaps of the plan and the undo could not open them again.
+ *
+ * @param {{
+ *   snap: any,
+ *   stage: { id: string, matchMinutes: number, pauseMinutes: number, fields: number },
+ *   match: { id: string, number: number },
+ *   order: string[],
+ *   other: { number: number } | null,
+ * }} move `order` is the new order of the stage; `other` is the match of a swap.
+ * @returns {{ text: string, undoable: boolean }}
+ */
+export function moveToast({ snap, stage, match, order, other }) {
+  const matches = stageMatches(snap.matches, stage.id);
+  const { at } = placeWords(snap);
+  const numberOf = (m) => fmt(t.common.matchNumber, { n: m.number });
+  const place = placesByMatch({ stage, matches, order }).get(match.id) ?? match;
+  const moved = fmt(t.schedule.moved, { match: numberOf(match), at: at(place) });
+  if (keepsPlan({ stage, matches })) {
+    const text = other
+      ? fmt(t.schedule.swapped, { match: numberOf(match), other: numberOf(other) })
+      : moved;
+    return { text, undoable: true };
+  }
+  const others = moveChanges({ stage, matches, order }).filter((c) => c.id !== match.id).length;
+  const retimed =
+    others === 0
+      ? ""
+      : others === 1
+        ? t.schedule.retimedOne
+        : fmt(t.schedule.retimed, { n: others });
+  return { text: [moved, retimed].filter(Boolean).join(" "), undoable: false };
+}
+
+/**
+ * Opens the sheet for `match`. `onConfirm` gets the new order of the stage and the toast
+ * (`moveToast`); the sheet closes right after it. `returnFocus` puts the focus back on the row's
+ * button as the page shows it then: a redraw may have replaced the button that opened the sheet.
+ *
+ * @param {{
+ *   snap: any,
+ *   stage: { id: string, matchMinutes: number, pauseMinutes: number, fields: number },
+ *   match: { id: string, number: number },
+ *   returnFocus: () => void,
+ *   onConfirm: (move: { before: string[], after: string[], text: string, undoable: boolean }) => void,
+ * }} sheet
+ */
+export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
+  const matches = stageMatches(snap.matches, stage.id);
+  const order = matches.map((m) => m.id);
+  const from = order.indexOf(match.id);
+  // A plan with gaps changes more than the picked matches; the sheet says so before the pick.
+  const keeps = keepsPlan({ stage, matches });
+  const { at, placeText } = placeWords(snap);
+  const numberOf = (m) => fmt(t.common.matchNumber, { n: m.number });
+  const pairing = (m) =>
+    `${participantName(snap, m.home)} ${t.detail.versus} ${participantName(snap, m.away)}`;
+
+  let to = -1;
+  let mode = DEFAULT_MOVE_MODE;
+  const after = () => movedOrder({ order, from, to, mode });
+
+  const summary = h("p", { class: "move-summary" });
+  const clashLine = h("p", { class: "move-clash", hidden: true });
+  // One live region for the summary and the warning, so a screen reader hears both at a pick.
+  const preview = h(
+    "div",
+    { class: "move-preview", role: "status", "aria-live": "polite" },
+    summary,
+    clashLine,
+  );
+  const changeList = h("ul", { class: "move-changes" });
+  const conflictList = h("ul", { class: "move-conflicts" });
+  const confirm = h("button", { type: "submit", class: "button", text: t.schedule.confirmMove });
+
+  /** The preview of the picked slot and mode, or the prompt to pick one. */
+  function showPreview() {
+    confirm.disabled = to < 0;
+    if (to < 0) {
+      summary.textContent = t.schedule.pickSlot;
+      clashLine.hidden = true;
+      changeList.replaceChildren();
+      conflictList.replaceChildren();
+      return;
+    }
+    const next = after();
+    const changes = moveChanges({ stage, matches, order: next });
+    const moved = changes.find((c) => c.id === match.id);
+    const others = changes.length - (moved ? 1 : 0);
+    showConflicts(newConflicts({ state: snap.state, stage, order: next }), next);
+    summary.textContent = [
+      fmt(t.schedule.movedTo, { match: numberOf(match), at: at(moved?.to ?? match) }),
+      others === 0
+        ? ""
+        : fmt(others === 1 ? t.schedule.othersChangeOne : t.schedule.othersChange, { n: others }),
+    ]
+      .filter(Boolean)
+      .join(" ");
+    changeList.replaceChildren(
+      ...changes.map((c) =>
+        h(
+          "li",
+          { class: c.id === match.id ? "moved" : null },
+          fmt(t.schedule.changeLine, {
+            match: numberOf(c),
+            from: placeText(c.from),
+            to: placeText(c.to),
+          }),
+        ),
+      ),
+    );
+  }
+
+  /**
+   * The warning about every conflict the room will list after the move and did not list before:
+   * one line with their number and the teams that play twice, then each conflict in the words of
+   * the schedule step, named as the plan reads after the move.
+   */
+  function showConflicts(conflicts, next) {
+    clashLine.hidden = conflicts.length === 0;
+    if (conflicts.length === 0) {
+      clashLine.textContent = "";
+      conflictList.replaceChildren();
+      return;
+    }
+    const teams = teamsTwice({ conflicts, matches: snap.state.matches });
+    const teamLine =
+      teams.length === 0
+        ? ""
+        : teams.length === 1
+          ? fmt(t.schedule.clashesOne, { team: teamName(snap, teams[0]) })
+          : fmt(t.schedule.clashes, {
+              n: teams.length,
+              teams: teams.map((teamId) => teamName(snap, teamId)).join(", "),
+            });
+    clashLine.textContent = [
+      conflicts.length === 1
+        ? t.schedule.conflictsNewOne
+        : fmt(t.schedule.conflictsNew, { n: conflicts.length }),
+      teamLine,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const view = withOrder(snap, { stage, order: next });
+    conflictList.replaceChildren(
+      ...conflicts.map((c) => h("li", { class: "warning", text: conflictText(view, c) })),
+    );
+  }
+
+  const slotRadios = matches.map((m, i) => {
+    const status = STATUS_TEXT[m.status]?.() ?? null;
+    const own = i === from;
+    return h(
+      "label",
+      { class: `move-slot${own ? " own" : ""}` },
+      h("input", {
+        type: "radio",
+        name: "slot",
+        value: String(i),
+        disabled: own,
+        onChange: () => {
+          to = i;
+          showPreview();
+        },
+      }),
+      h("span", { class: "move-slot-when", text: placeText(m) }),
+      h(
+        "span",
+        { class: "move-slot-match" },
+        own ? t.schedule.slotOwn : `${numberOf(m)}: ${pairing(m)}`,
+        status ? h("span", { class: "move-slot-status", text: ` · ${status}` }) : null,
+      ),
+    );
+  });
+
+  // Only a plan without gaps gives a swapped match exactly the old time.
+  const modeText = (value) =>
+    value === "swap" && !keeps ? t.schedule.swapInOrder : t.schedule.modes[value];
+  const modeRadios = MOVE_MODES.map((value) =>
+    h(
+      "label",
+      { class: "move-mode" },
+      h("input", {
+        type: "radio",
+        name: "mode",
+        value,
+        checked: value === mode,
+        onChange: () => {
+          mode = value;
+          showPreview();
+        },
+      }),
+      h("span", { text: modeText(value) }),
+    ),
+  );
+
+  const titleId = `move-title-${match.id}`;
+  const dialog = h(
+    "dialog",
+    { class: "move-sheet", "aria-labelledby": titleId },
+    h(
+      "form",
+      {
+        method: "dialog",
+        onSubmit: (event) => {
+          event.preventDefault();
+          if (to < 0) return;
+          const next = after();
+          const other = mode === "swap" ? matches[to] : null;
+          // The page draws the move first, so the focus goes back to the row as drawn now.
+          onConfirm({
+            before: order,
+            after: next,
+            ...moveToast({ snap, stage, match, order: next, other }),
+          });
+          close();
+        },
+      },
+      h("h2", { id: titleId, text: fmt(t.schedule.sheetTitle, { n: match.number }) }),
+      h(
+        "p",
+        { class: "muted" },
+        fmt(t.schedule.sheetNow, { match: pairing(match), at: at(match) }),
+      ),
+      keeps ? null : h("p", { class: "hint move-gap", text: t.schedule.gapNote }),
+      h(
+        "fieldset",
+        { class: "move-slots" },
+        h("legend", { text: t.schedule.slotsLegend }),
+        h("div", { class: "move-slot-list" }, slotRadios),
+      ),
+      h(
+        "div",
+        { class: "move-foot" },
+        h(
+          "fieldset",
+          { class: "move-modes" },
+          h("legend", { text: t.schedule.modesLegend }),
+          modeRadios,
+        ),
+        // What the pick changes scrolls on its own, so the slots and the buttons stay in view.
+        h("div", { class: "move-details" }, preview, conflictList, changeList),
+        h(
+          "div",
+          { class: "form-actions" },
+          confirm,
+          h("button", {
+            type: "button",
+            class: "button ghost",
+            text: t.common.cancel,
+            onClick: () => close(),
+          }),
+        ),
+      ),
+    ),
+  );
+
+  let open = true;
+  /** Closes the sheet once, by a button, by Escape or by a page change, and gives back the focus. */
+  function close() {
+    if (!open) return;
+    open = false;
+    dialog.close();
+    dialog.remove();
+    returnFocus();
+  }
+  dialog.addEventListener("close", close);
+  onLeave(close);
+
+  showPreview();
+  document.body.append(dialog);
+  dialog.showModal();
+  slotRadios
+    .map((label) => label.querySelector("input"))
+    .find((radio) => !radio.disabled)
+    ?.focus();
+  return dialog;
+}
