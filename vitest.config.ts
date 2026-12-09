@@ -1,6 +1,6 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { configDefaults, defineConfig } from "vitest/config";
-import { MIGRATIONS_DIR, startupRerunTriggers, WRANGLER_CONFIG } from "./test/startup-files.ts";
+import { forceRerunTriggers, MIGRATIONS_DIR, WRANGLER_CONFIG } from "./test/startup-files.ts";
 
 // The build sets the commit and the asset version (scripts/deploy.sh) at deploy time; tests use
 // fixed values.
@@ -34,10 +34,10 @@ export default defineConfig(async () => {
     test: {
       // `--changed` follows the module graph. The migrations and the wrangler config are read at startup
       // and are not in it, so a change to either must rerun every test.
-      forceRerunTriggers: [
-        ...configDefaults.forceRerunTriggers,
-        ...startupRerunTriggers(process.cwd()),
-      ],
+      forceRerunTriggers: forceRerunTriggers({
+        root: process.cwd(),
+        defaults: configDefaults.forceRerunTriggers,
+      }),
       // Hands the rerun triggers of the resolved config to test/rerun-triggers.test.ts.
       globalSetup: ["./test/global-setup.ts"],
       setupFiles: ["./test/apply-migrations.ts"],

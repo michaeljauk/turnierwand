@@ -22,3 +22,17 @@ export function startupRerunTriggers(root: string): string[] {
   const escapedRoot = escapeGlob(root);
   return [`${escapedRoot}/${MIGRATIONS_DIR}/**`, `${escapedRoot}/${WRANGLER_CONFIG}`];
 }
+
+/**
+ * The whole `forceRerunTriggers` list of the vitest config for a project root: the vitest defaults and
+ * the startup files. The config calls only this function, so no join of a path into a glob lives outside it.
+ */
+export function forceRerunTriggers({
+  root,
+  defaults,
+}: {
+  root: string;
+  defaults: string[];
+}): string[] {
+  return [...defaults, ...startupRerunTriggers(root)];
+}

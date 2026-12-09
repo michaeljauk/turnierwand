@@ -1,7 +1,13 @@
 import { env } from "cloudflare:workers";
 import picomatch from "picomatch";
 import { describe, expect, inject, it } from "vitest";
-import { escapeGlob, MIGRATIONS_DIR, startupRerunTriggers, WRANGLER_CONFIG } from "./startup-files";
+import {
+  escapeGlob,
+  forceRerunTriggers,
+  MIGRATIONS_DIR,
+  startupRerunTriggers,
+  WRANGLER_CONFIG,
+} from "./startup-files";
 
 /**
  * `vitest --changed` (the pre-push hook) follows the module graph. The files that the config reads at
@@ -10,6 +16,7 @@ import { escapeGlob, MIGRATIONS_DIR, startupRerunTriggers, WRANGLER_CONFIG } fro
  */
 const root = inject("root");
 const triggers = inject("forceRerunTriggers");
+const defaults = inject("defaultRerunTriggers");
 
 /** As vitest matches a changed file, an absolute path, against the triggers. */
 const matcher = triggers.length > 0 ? picomatch(triggers, { dot: true }) : () => false;
@@ -33,6 +40,10 @@ const otherFiles = [
 ];
 
 describe("vitest rerun triggers", () => {
+  it("come from the one function that builds the list for the project root", () => {
+    expect(triggers).toEqual(forceRerunTriggers({ root, defaults }));
+  });
+
   it("reads migrations at startup", () => {
     expect(env.TEST_MIGRATIONS.length).toBeGreaterThan(0);
   });
@@ -76,6 +87,23 @@ describe("rerun triggers for a project root that holds glob syntax", () => {
   it("does not let a glob character in the root match another folder", () => {
     const matches = picomatch(startupRerunTriggers("/Users/a/a*b"), { dot: true });
     expect(matches(`/Users/a/aXb/${MIGRATIONS_DIR}/1.sql`)).toBe(false);
+  });
+
+  it("does not let a question mark in the root match another character", () => {
+    const matches = picomatch(startupRerunTriggers("/Users/a/what?"), { dot: true });
+    expect(matches(`/Users/a/whatX/${MIGRATIONS_DIR}/1.sql`)).toBe(false);
+  });
+
+  describe.each(specialRoots)("full trigger list for root %s", (specialRoot) => {
+    const matches = picomatch(forceRerunTriggers({ root: specialRoot, defaults }), { dot: true });
+
+    it.each(startupFiles)("reruns every test when %s changes", (file) => {
+      expect(matches(`${specialRoot}/${file}`)).toBe(true);
+    });
+
+    it.each(otherFiles)("runs only the affected tests when %s changes", (file) => {
+      expect(matches(`${specialRoot}/${file}`)).toBe(false);
+    });
   });
 
   it("escapes a metacharacter once", () => {
