@@ -257,7 +257,8 @@ export const resultCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("undo"),
     matchId: id,
     /**
-     * Version of the entry to undo, as its command answer reported it. The undo is refused when
+     * Version of the entry to undo, as its command answer reported it. An organiser may also name
+     * the version of the state it saw, which can be later than the entry. The undo is refused when
      * a later entry changed the match since, except a result entry of the match that the sender
      * names in `after`. Without it, the newest entry is meant: an organiser may send that, a
      * helper's undo must name its target here or by its client id in `after`.

@@ -130,13 +130,16 @@ export const startChain = (seenVersion) => ({
 });
 
 /**
- * How the next command of a row goes out. An undo names the entry of the last answer, so the room
- * does not take back a later entry of another device. A versioned command goes with the version of
- * `basis`: its answer holds only what the organiser saw and sent, because the room checked every
- * command up to it. Without a basis it goes with the seen version of the click that started the
- * run. An answer after an unchecked command (Anpfiff, Abpfiff) can hold a change from another
- * device that the organiser never saw, so its version would let a waiting score overwrite that
- * change. The cost is one refusal of the organiser's own chain, and a retry saves it.
+ * How the next command of a row goes out. An undo names the entry of the last answer, or the seen
+ * version when it is the first command of the run. The room takes back the newest entry of the
+ * match only when it is the named one or the match did not change after the named version, so it
+ * does not take back a later entry of another device that the row did not show. A versioned
+ * command goes with the version of `basis`: its answer holds only what the organiser saw and sent,
+ * because the room checked every command up to it. Without a basis it goes with the seen version
+ * of the click that started the run. An answer after an unchecked command (Anpfiff, Abpfiff) can
+ * hold a change from another device that the organiser never saw, so its version would let a
+ * waiting score overwrite that change. The cost is one refusal of the organiser's own chain, and a
+ * retry saves it.
  *
  * @param {Chain} chain
  * @param {RowCommand} command
@@ -144,8 +147,8 @@ export const startChain = (seenVersion) => ({
 export function planSend(chain, command) {
   return {
     command:
-      command.type === "undo" && chain.last
-        ? { ...command, entryVersion: chain.last.version }
+      command.type === "undo"
+        ? { ...command, entryVersion: chain.last?.version ?? chain.seenVersion }
         : command,
     expectedVersion: chain.basis?.version ?? chain.seenVersion,
   };

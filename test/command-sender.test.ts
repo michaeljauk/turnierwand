@@ -73,6 +73,18 @@ describe("send a command", () => {
     expect(page.effects).toEqual(["reload", "conflict"]);
   });
 
+  it("takes the state and shows the conflict when the room refuses an undo as stale", async () => {
+    const page = senderFor([{ status: 409, body: { version: 9, code: "undoStale" } }]);
+    expect(await page.send({ type: "undo", entryVersion: 5 })).toBeNull();
+    expect(page.effects).toEqual(["reload", "conflict"]);
+  });
+
+  it("shows any other refusal of an undo as a problem, without a conflict", async () => {
+    const page = senderFor([{ status: 409, body: { version: 9, code: "nothingToUndo" } }]);
+    expect(await page.send({ type: "undo", entryVersion: 5 })).toBeNull();
+    expect(page.effects).toEqual(["problem:nothingToUndo"]);
+  });
+
   it("sends a row command with the version it builds on", async () => {
     const page = senderFor([{ status: 409, body: { version: 12, code: "versionConflict" } }], {
       version: 12,

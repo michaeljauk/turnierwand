@@ -1653,13 +1653,21 @@ const rowAction = (matchId, commands) => () => {
   );
 };
 
-/** The version of the state the organiser saw in a results row (`seenVersion`). */
+/**
+ * The version of the state the organiser saw in a results row (`seenVersion`). It starts from the
+ * version the row was drawn with, not from the version the page holds: the answer to a command of
+ * another row can bring a newer state, and this row shows it only after that row's run ends.
+ */
 function seenVersionOf(matchId) {
   const row = matchRow(matchId);
   const match = snap.matches.find((m) => m.id === matchId);
   if (!row || !match) return snap.version;
   const { over } = readRowInput(row, null);
-  return seenVersion({ over, state: inputValuesOf(match), version: snap.version });
+  return seenVersion({
+    over,
+    state: inputValuesOf(match),
+    version: Number(row.dataset.version),
+  });
 }
 
 function renderResults() {

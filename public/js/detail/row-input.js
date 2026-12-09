@@ -181,12 +181,14 @@ export function afterSave({ typed, over, command, answer }) {
 }
 
 /**
- * The version the next command of a row goes with: the version of the state the page holds, or
- * an older one when a typed value hides a change of the room's value under it. The organiser never
- * saw such a change, so the room must refuse the command and show the conflict notice once.
+ * The version the next command of a row goes with: the version of the state the row was drawn
+ * with, or an older one when a typed value hides a change of the room's value under it. The
+ * organiser never saw a change after that version, so the room must refuse the command and show
+ * the conflict notice once.
  *
  * @param {{ over: Record<string, Over>, state: Record<string, string>, version: number }} row
- *   `state` holds the value of each input in the state the page holds, at `version`.
+ *   `state` holds the value of each input in the newest state the page holds, `version` is the
+ *   version of the state the row was drawn with.
  */
 export function seenVersion({ over, state, version }) {
   const hidden = Object.entries(over)

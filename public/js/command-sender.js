@@ -15,6 +15,12 @@ import { adoptAnswer } from "./adopt-answer.js";
  */
 
 /**
+ * Refusals because another device changed what the command builds on: a stale version, and an
+ * undo whose named entry is no longer the newest of its match. The answer carries the new state.
+ */
+const CONFLICTS = new Set(["versionConflict", "undoStale"]);
+
+/**
  * @template {Versioned} Snap
  * @param {{
  *   post: (command: object) => Promise<Reply>,
@@ -47,7 +53,8 @@ export function createSender({
    * the snapshot an answer carries, and loads the state only when the answer has none.
    * `options.expectedVersion` replaces the current version: for a command that undoes an earlier
    * one, and for a command of a results row that builds on an older state (`planSend`).
-   * `showConflict` gets the refused command, so the page can keep what the organiser typed.
+   * After a conflict (`CONFLICTS`) it takes the state the answer carries and calls `showConflict`
+   * with the refused command, so the page can keep what the organiser typed.
    *
    * @param {object} command
    * @param {SendOptions} [options]
@@ -65,7 +72,7 @@ export function createSender({
       if (!options.quiet) showSaved();
       return res.body;
     }
-    if (res.status === 409 && res.body?.code === "versionConflict") {
+    if (res.status === 409 && CONFLICTS.has(res.body?.code ?? "")) {
       await settle(res.body);
       showConflict(command);
       return null;
