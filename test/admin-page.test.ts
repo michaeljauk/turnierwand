@@ -4,7 +4,7 @@ import { issueItems } from "../public/js/error-text.js";
 import { logoValidity, revealInvalid } from "../public/js/settings-form.js";
 import { timingChanged } from "../public/js/groups-plan.js";
 import { messagesFor, uiCatalogJson } from "../src/i18n";
-import { PARTICIPANT_COMMANDS, resultCommandSchema } from "../src/room/commands";
+import { PARTICIPANT_COMMANDS, UNDOABLE, resultCommandSchema } from "../src/room/commands";
 import { OPEN_STEP_EVENT } from "../public/js/detail/structure.js";
 import { needsWinner } from "../public/js/match-rules.js";
 import { command, signInAs, setUpCup } from "./helpers/api";
@@ -120,7 +120,9 @@ const PER_MATCH: ReadonlySet<string> = new Set(["setScore", "setPenalties"]);
  * room: a score or shoot-out correction only when its match changed since that version, every
  * other versioned command when the tournament changed at all. The room's `after` list of own
  * entries is not modelled, because the organiser page sends none. A command type can be set to be
- * refused once. A level knockout match needs a shoot-out before it ends, as in the room.
+ * refused once. A level knockout match needs a shoot-out before it ends, as in the room. An undo
+ * takes back the newest entry of its match; with `entryVersion` it is refused as stale when that
+ * entry is another one and the match changed after `entryVersion`, as in the room.
  * `meanwhile` runs while a command of the page is on its way, before the room takes it: what
  * another device or the organiser does in that moment.
  */
@@ -135,6 +137,11 @@ class StoredRoom {
   private readonly matchChangedAt = new Map<unknown, number>();
   /** The version of the newest stored command that can change who plays a match. */
   private participantsChangedAt = 0;
+  /** The entries undo can take back on each match, oldest first, with the match before each. */
+  private readonly entries = new Map<
+    unknown,
+    { version: number; before: Record<string, unknown> }[]
+  >();
 
   constructor(private readonly options: Options) {
     this.stages = options.stages ?? [];
@@ -158,6 +165,8 @@ class StoredRoom {
       this.refuseOnce.delete(command.type);
       return { status: code === "needsPenalties" ? 409 : 422, body: { ok: false, code } };
     }
+    if (command.type === "undo") return this.undo(command);
+    const before = this.matches.find((m) => m.id === command.matchId);
     if (command.type === "setStages") this.stages = command.stages as object[];
     if (command.type === "setGroups") this.groups = command.groups as object[];
     if (command.type === "setScore") this.change(command.matchId, { score: command.score });
@@ -170,6 +179,36 @@ class StoredRoom {
     this.version += 1;
     if (command.matchId !== undefined) this.matchChangedAt.set(command.matchId, this.version);
     if (PARTICIPANT_COMMANDS.has(command.type)) this.participantsChangedAt = this.version;
+    if (UNDOABLE.has(command.type) && before) {
+      this.entries.set(command.matchId, [
+        ...(this.entries.get(command.matchId) ?? []),
+        { version: this.version, before },
+      ]);
+    }
+    return { status: 200, body: { ok: true, version: this.version } };
+  }
+
+  /** As the room takes back an entry (src/tournament-room.ts, case "undo"). */
+  private undo({ matchId, entryVersion }: Sent & { entryVersion?: number }) {
+    const refuse = (code: string) => ({
+      status: 409,
+      body: { ok: false, code, version: this.version },
+    });
+    if (entryVersion !== undefined && entryVersion > this.version) return refuse("versionConflict");
+    const entries = this.entries.get(matchId) ?? [];
+    const target = entries.at(-1);
+    if (!target) return refuse("nothingToUndo");
+    if (
+      entryVersion !== undefined &&
+      target.version !== entryVersion &&
+      this.changedAt(matchId) > entryVersion
+    ) {
+      return refuse("undoStale");
+    }
+    entries.pop();
+    this.matches = this.matches.map((m) => (m.id === matchId ? target.before : m));
+    this.version += 1;
+    this.matchChangedAt.set(matchId, this.version);
     return { status: 200, body: { ok: true, version: this.version } };
   }
 
@@ -182,8 +221,12 @@ class StoredRoom {
   private stale({ type, matchId, expectedVersion }: Sent & { expectedVersion?: number }) {
     if (expectedVersion === undefined || expectedVersion > this.version) return true;
     if (!PER_MATCH.has(type)) return expectedVersion !== this.version;
-    const changedAt = Math.max(this.matchChangedAt.get(matchId) ?? 0, this.participantsChangedAt);
-    return changedAt > expectedVersion;
+    return this.changedAt(matchId) > expectedVersion;
+  }
+
+  /** The version of the newest stored command that changed the match or who plays it. */
+  private changedAt(matchId: unknown) {
+    return Math.max(this.matchChangedAt.get(matchId) ?? 0, this.participantsChangedAt);
   }
 
   private match(matchId: unknown) {
@@ -1331,7 +1374,7 @@ describe("Abpfiff of a results row with a typed score", () => {
       rowOf(page, id).find((n) => n.classList.contains("row-status"))[0]!;
     const cueOf = (page: Page, id = "m1") => ({
       busy: rowOf(page, id).attrs["aria-busy"],
-      status: statusOf(page, id).hidden ? null : statusOf(page, id).text(),
+      status: statusOf(page, id).text() || null,
       buttons: rowOf(page, id)
         .find((n) => n.tag === "button")
         .map((n) => n.text()),
@@ -1439,13 +1482,13 @@ describe("Abpfiff of a results row with a typed score", () => {
       expect(cueOf(page).busy).toBeUndefined();
     });
 
-    it("does not send the changed score after a conflict, and keeps it typed for a retry", async () => {
+    it("does not send the changed score after a conflict, and keeps the typed half for a retry", async () => {
       const page = await openResults();
       type(page, "2", "1");
       page.room.meanwhile = () => {
         page.room.meanwhile = null;
         // A helper's goal the page has not seen yet makes the first command stale. It changes
-        // the side the organiser did not touch, so only the whole typed score shows 4:1.
+        // the side the organiser did not touch, so that side shows the helper's goal.
         page.room.helperGoal("m1", "away");
         type(page, "4", "1");
         void buttonOf(page, "Ergebnis setzen").fire("click");
@@ -1454,9 +1497,22 @@ describe("Abpfiff of a results row with a typed score", () => {
       expect(kinds(page)).toEqual(["setScore"]);
       expect(page.room.matches[0]).toMatchObject({ score: { home: 1, away: 2 } });
       expect(page.notice()).toContain("Jemand hat das Turnier inzwischen geändert.");
-      expect(shown(page)).toEqual(["4", "1"]);
+      expect(shown(page)).toEqual(["4", "2"]);
       await buttonOf(page, "Ergebnis setzen").fire("click");
-      expect(page.room.matches[0]).toMatchObject({ score: { home: 4, away: 1 } });
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 4, away: 2 } });
+    });
+
+    it("shows a helper's goal on the half the organiser did not type after a conflict, and a retry keeps it", async () => {
+      const page = await openResults();
+      inputOf(page, "s-home").value = "4";
+      page.room.meanwhile = () => {
+        page.room.meanwhile = null;
+        page.room.helperGoal("m1", "away");
+      };
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      expect(shown(page)).toEqual(["4", "2"]);
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 4, away: 2 } });
     });
 
     it("draws the new state after a conflict when nothing was typed in the row", async () => {
@@ -1492,6 +1548,17 @@ describe("Abpfiff of a results row with a typed score", () => {
       expect(page.control("name")[0]?.value).toBe("Neuer Name");
     });
 
+    it("keeps the status line of every row when nothing saves, so no row moves when a save starts", async () => {
+      const page = await openResults(live(1), live(2));
+      const lines: boolean[] = [];
+      page.room.meanwhile = () => lines.push(statusOf(page).hidden, statusOf(page, "m2").hidden);
+      lines.push(statusOf(page).hidden, statusOf(page, "m2").hidden);
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      lines.push(statusOf(page).hidden, statusOf(page, "m2").hidden);
+      expect(lines).toEqual([false, false, false, false, false, false]);
+      expect(statusOf(page).text()).toBe("");
+    });
+
     it("keeps a change waiting in one row while another row saves", async () => {
       const page = await openResults(live(1), live(2));
       type(page, "2", "0", "m1");
@@ -1513,13 +1580,140 @@ describe("Abpfiff of a results row with a typed score", () => {
     });
   });
 
+  describe("a results row with a change from another device during the wait", () => {
+    const buttonOf = (page: Page, text: string) =>
+      rowOf(page, "m1").find((n) => n.tag === "button" && n.text() === text)[0]!;
+    const CONFLICT = "Jemand hat das Turnier inzwischen geändert.";
+
+    /**
+     * `remote` runs right after the room took the row's first command, and the page gets its
+     * state over the live connection before the answer. The answer carries the state right after
+     * the first command, as the room builds it.
+     */
+    const remoteAfterFirst = (page: Page, remote: () => void) => {
+      const room = page.room as unknown as {
+        apply: (command: unknown) => unknown;
+        snapshot: () => unknown;
+      };
+      const apply = room.apply.bind(room);
+      const snapshot = room.snapshot.bind(room);
+      let pending = false;
+      room.apply = (command) => {
+        room.apply = apply;
+        pending = true;
+        return apply(command);
+      };
+      room.snapshot = () => {
+        const state = snapshot();
+        if (pending) {
+          pending = false;
+          remote();
+          page.liveUpdate();
+        }
+        return state;
+      };
+    };
+
+    /** Types a score during the wait for the first command and clicks a button again. */
+    const clickDuringWait = (page: Page, home: string, away: string, label = "Ergebnis setzen") => {
+      const second: { click?: Promise<void> } = {};
+      page.room.meanwhile = () => {
+        page.room.meanwhile = null;
+        type(page, home, away);
+        second.click = buttonOf(page, label).fire("click");
+      };
+      return second;
+    };
+
+    it.each([
+      ["only the home half", "3", "1", ["3", "2"]],
+      ["both halves", "3", "0", ["3", "0"]],
+    ])(
+      "does not save a score queued with %s over a helper's goal, and keeps what the organiser changed",
+      async (_, home, away, kept) => {
+        const page = await openResults();
+        type(page, "2", "1");
+        const second = clickDuringWait(page, home, away);
+        remoteAfterFirst(page, () => page.room.helperGoal("m1", "away"));
+        await buttonOf(page, "Ergebnis setzen").fire("click");
+        await second.click;
+        expect(page.sent.map((c) => [c.type, c.score, c.expectedVersion])).toEqual([
+          ["setScore", { home: 2, away: 1 }, 10],
+          ["setScore", { home: Number(home), away: Number(away) }, 11],
+        ]);
+        expect(page.room.matches[0]).toMatchObject({ score: { home: 2, away: 2 } });
+        expect(page.notice()).toContain(CONFLICT);
+        expect(shown(page)).toEqual(kept);
+        await buttonOf(page, "Ergebnis setzen").fire("click");
+        expect(page.room.matches[0]).toMatchObject({
+          score: { home: Number(kept[0]), away: Number(kept[1]) },
+        });
+      },
+    );
+
+    it("resets a score typed and not clicked during the wait when a helper's goal comes in", async () => {
+      const page = await openResults();
+      type(page, "2", "1");
+      page.room.meanwhile = () => {
+        page.room.meanwhile = null;
+        type(page, "3", "1");
+      };
+      remoteAfterFirst(page, () => page.room.helperGoal("m1", "away"));
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 2, away: 2 } });
+      expect(shown(page)).toEqual(["2", "2"]);
+      expect(page.notice()).toBe(RESET.replace("{n}", "1"));
+    });
+
+    it("saves a queued score when the helper's goal came in on another match", async () => {
+      const page = await openResults(live(1), live(2));
+      type(page, "2", "1");
+      const second = clickDuringWait(page, "3", "1");
+      remoteAfterFirst(page, () => page.room.helperGoal("m2", "away"));
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      await second.click;
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 3, away: 1 } });
+      expect(page.notice()).toBe("Gespeichert.");
+    });
+
+    it("takes back the score saved just before with a Rückgängig clicked during the wait", async () => {
+      const page = await openResults();
+      type(page, "2", "1");
+      const second = clickDuringWait(page, "2", "1", "Rückgängig");
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      await second.click;
+      expect(page.sent.map((c) => [c.type, c.entryVersion])).toEqual([
+        ["setScore", undefined],
+        ["undo", 11],
+      ]);
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 1, away: 1 } });
+    });
+
+    it("does not take back a helper's goal that came in between the score and a queued Rückgängig", async () => {
+      const page = await openResults();
+      type(page, "2", "1");
+      const second = clickDuringWait(page, "2", "1", "Rückgängig");
+      remoteAfterFirst(page, () => page.room.helperGoal("m1", "away"));
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      await second.click;
+      expect(page.sent.map((c) => [c.type, c.entryVersion])).toEqual([
+        ["setScore", undefined],
+        ["undo", 11],
+      ]);
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 2, away: 2 } });
+      expect(page.notice()).toContain("Nichts wurde zurückgenommen");
+    });
+  });
+
   describe("the test room against the real room", () => {
     /** A room the same commands go to: it answers the HTTP status of each. */
     interface ResultRoom {
       version: () => Promise<number>;
       helperGoal: (matchId: string) => Promise<number>;
       send: (command: Sent, expectedVersion: number) => Promise<number>;
+      answer: (command: Sent) => Promise<Answer>;
     }
+    type Answer = { status: number; code?: string; version?: number };
     type Pair = { a: string; b: string };
     const CORRECTIONS = {
       setScore: (matchId: string, n: number) => ({
@@ -1549,6 +1743,25 @@ describe("Abpfiff of a results row with a typed score", () => {
       ];
     }
 
+    /**
+     * A score and an undo that names it, then a score, a helper's goal and an undo that names
+     * that score: the room takes back the first score and refuses the second undo as stale.
+     */
+    async function undoSequence(room: ResultRoom, { a }: Pair) {
+      const saved = await room.answer({
+        ...CORRECTIONS.setScore(a, 4),
+        expectedVersion: await room.version(),
+      });
+      const undone = await room.answer({ type: "undo", matchId: a, entryVersion: saved.version });
+      const again = await room.answer({
+        ...CORRECTIONS.setScore(a, 5),
+        expectedVersion: await room.version(),
+      });
+      await room.helperGoal(a);
+      const stale = await room.answer({ type: "undo", matchId: a, entryVersion: again.version });
+      return [saved, undone, again, stale].map(({ status, code }) => [status, code ?? null]);
+    }
+
     function testRoom(kind: Correction): ResultRoom {
       const match = (number: number) =>
         kind === "setScore"
@@ -1560,12 +1773,19 @@ describe("Abpfiff of a results row with a typed score", () => {
         helperGoal: async (matchId) =>
           room.apply({ type: "goal", matchId, side: "home", delta: 1 }).status,
         send: async (sent, expectedVersion) => room.apply({ ...sent, expectedVersion }).status,
+        answer: async (sent) => {
+          const { status, body } = room.apply(sent);
+          return { status, ...body } as Answer;
+        },
       };
     }
 
     /** Two live group matches, or two level semifinals, in a room behind the real Worker. */
-    async function realRoom(kind: Correction): Promise<{ room: ResultRoom; pair: Pair }> {
-      const slug = `stub-contract-${kind.toLowerCase()}`;
+    async function realRoom(
+      kind: Correction,
+      name = kind.toLowerCase(),
+    ): Promise<{ room: ResultRoom; pair: Pair }> {
+      const slug = `stub-contract-${name}`;
       const { cookie } = await signInAs();
       const { token } = await setUpCup(cookie, slug);
       let pair: Pair = { a: "finals-sf1", b: "finals-sf2" };
@@ -1590,6 +1810,10 @@ describe("Abpfiff of a results row with a typed score", () => {
             (await helperCommand(token, { type: "goal", matchId, side: "home", delta: 1 })).status,
           send: async (sent, expectedVersion) =>
             (await command(cookie, slug, { ...sent, expectedVersion })).status,
+          answer: async (sent) => {
+            const res = await command(cookie, slug, sent);
+            return { status: res.status, ...((await res.json()) as Omit<Answer, "status">) };
+          },
         },
       };
     }
@@ -1603,5 +1827,17 @@ describe("Abpfiff of a results row with a typed score", () => {
         expect(await sequence(testRoom(kind), { a: "m1", b: "m2" }, kind)).toEqual(expected);
       },
     );
+
+    it("answers an undo that names its entry with the status codes of the room", async () => {
+      const real = await realRoom("setScore", "undo");
+      const expected = await undoSequence(real.room, real.pair);
+      expect(expected).toEqual([
+        [200, null],
+        [200, null],
+        [200, null],
+        [409, "undoStale"],
+      ]);
+      expect(await undoSequence(testRoom("setScore"), { a: "m1", b: "m2" })).toEqual(expected);
+    });
   });
 });

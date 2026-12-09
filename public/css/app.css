@@ -835,15 +835,20 @@ tr.conflict > td {
 }
 
 /* A results row whose command is on its way: its buttons fade but stay in place and keep the
-   focus, and one line under them says that it saves. No animation, no layout read. */
+   focus, and one line under them says that it saves. The line keeps its height while it is
+   empty, so no row moves when a save starts or ends. No animation, no layout read. */
 .data.results tr[aria-busy="true"] .row-buttons .button {
   opacity: 0.65;
 }
 
 .row-status {
   display: block;
+  min-height: 1lh;
   margin: 2px 2px 0;
+  overflow: hidden;
   font-size: var(--t-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Results table: as on the helper page, only the next match to start gets the solid button. */

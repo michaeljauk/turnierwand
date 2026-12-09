@@ -85,6 +85,43 @@ export function keepRowInput({ before, fresh, queued = false }) {
 }
 
 /**
+ * The value each input of a results row shows for a match, by control name: the score and the
+ * shoot-out, 0 for a value the match does not have yet.
+ *
+ * @param {{ score: { home: number, away: number } | null, penalties: { home: number, away: number } | null }} match
+ * @returns {Record<string, string>}
+ */
+export const inputValuesOf = ({ score, penalties }) => ({
+  "s-home": String(score?.home ?? 0),
+  "s-away": String(score?.away ?? 0),
+  "p-home": String(penalties?.home ?? 0),
+  "p-away": String(penalties?.away ?? 0),
+});
+
+/**
+ * The values a results row keeps after the room refused its command as a conflict. Only what the
+ * organiser changed comes back; every other input shows the fresh state, so a retry does not send
+ * an old value over a change from another device.
+ *
+ * Without `base`, the command was the first of the row, and the organiser changed the values typed
+ * since the row was drawn. With `base`, the command followed an earlier answer of the row: `base`
+ * holds the values the row had for that answer (`inputValuesOf`). The organiser saw that answer as
+ * the state of the row, so only the values that differ from it are changes. A value the row kept
+ * while the command waited can look typed against a newer draw and still be no change.
+ *
+ * @param {{ before: RowInput, base: Record<string, string> | null }} refused `before` is what
+ *   the row held at the answer.
+ * @returns {Record<string, string>}
+ */
+export function keptAfterConflict({ before, base }) {
+  if (base === null) return before.typed;
+  const entry = { ...before.shown, ...before.typed };
+  return Object.fromEntries(
+    Object.entries(entry).filter(([name, value]) => scoreOf(value) !== scoreOf(base[name])),
+  );
+}
+
+/**
  * The numbers of matches as a list in the page language: "3", "3 und 5", "3, 4 und 5".
  *
  * @param {number[]} numbers

@@ -29,7 +29,8 @@ function senderFor(
     },
     showReloaded: () => effects.push("drawn"),
     showSaved: () => effects.push("saved"),
-    showConflict: () => effects.push("conflict"),
+    showConflict: (_, previous) =>
+      effects.push(previous ? `conflict after ${previous.version}` : "conflict"),
     showProblem: (body) => effects.push(`problem:${body?.code}`),
   });
   return { send, state, posted, effects };
@@ -71,6 +72,16 @@ describe("send a command", () => {
     const page = senderFor([{ status: 409, body: { version: 9, code: "versionConflict" } }]);
     expect(await page.send({ type: "renameTeam" })).toBeNull();
     expect(page.effects).toEqual(["reload", "conflict"]);
+  });
+
+  it("sends a command that follows an answer with its version, and names that answer at a conflict", async () => {
+    const page = senderFor([{ status: 409, body: { version: 12, code: "versionConflict" } }], {
+      version: 12,
+      marker: "newer",
+    });
+    await page.send({ type: "setScore" }, { previous: { version: 11 } });
+    expect(page.posted).toEqual([{ type: "setScore", expectedVersion: 11 }]);
+    expect(page.effects).toEqual(["reload", "conflict after 11"]);
   });
 
   it("shows any other refusal as a problem without loading the state", async () => {

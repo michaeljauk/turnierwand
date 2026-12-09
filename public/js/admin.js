@@ -58,7 +58,13 @@ import { finalsFields, finalsPreview } from "./finals-form.js";
 import { logoValidity, revealInvalid, zoneOptions } from "./settings-form.js";
 import { fieldChip, qrCode } from "./views.js";
 import { overviewBack, renderOverview } from "./detail/overview.js";
-import { keepRowInput, lostInputNotice, resultKey } from "./detail/row-input.js";
+import {
+  inputValuesOf,
+  keepRowInput,
+  keptAfterConflict,
+  lostInputNotice,
+  resultKey,
+} from "./detail/row-input.js";
 import { readHelperForm, writeHelperForm } from "./detail/helper-form.js";
 import { freshRowOf, readRowInput, writeRowInput } from "./detail/row-dom.js";
 import { createRowGuard, rowCue } from "./detail/row-guard.js";
@@ -157,9 +163,9 @@ const send = createSender({
   },
   showReloaded: showLiveChange,
   showSaved: () => notice(t.common.saved, "ok"),
-  showConflict: (command) => {
+  showConflict: (command, previous) => {
     draft = {};
-    redrawKeepingRow(command.matchId);
+    redrawKeepingRow(command.matchId, rowBaseOf(previous, command.matchId));
     notice(t.errors.versionConflict);
   },
   showProblem: (body) => notice(errorText(body, errorOptions())),
@@ -1503,7 +1509,8 @@ function renderHelpers() {
 // ---------------------------------------------------------------------------------------------
 // Step: results
 
-function scoreInputs(m, key, value) {
+function scoreInputs(m, key) {
+  const values = inputValuesOf(m);
   return h(
     "span",
     { class: "score-inputs" },
@@ -1512,7 +1519,7 @@ function scoreInputs(m, key, value) {
       min: 0,
       max: 99,
       name: `${key}-home`,
-      value: value?.home ?? 0,
+      value: values[`${key}-home`],
       "aria-label": `${t.schedule.home} ${fmt(t.common.matchNumber, { n: m.number })}`,
     }),
     ":",
@@ -1521,7 +1528,7 @@ function scoreInputs(m, key, value) {
       min: 0,
       max: 99,
       name: `${key}-away`,
-      value: value?.away ?? 0,
+      value: values[`${key}-away`],
       "aria-label": `${t.schedule.away} ${fmt(t.common.matchNumber, { n: m.number })}`,
     }),
   );
@@ -1537,25 +1544,46 @@ const offersPenalties = (m) =>
   penaltiesAllowed(m, snap.state.settings.tiebreakOrder);
 
 /**
- * Sends the commands of a results row one after the other, each after the room answered the one
- * before, and draws the result. The first refused command stops the row. The organiser may have
- * left the step while a command was on its way: then the page redraws as for a change from
- * outside, which leaves a form step alone. "Gespeichert." comes last and only if no notice about a dropped
- * entry came up meanwhile, because that notice tells the organiser more. Answers true when the room
- * took every command.
+ * An undo that follows an answer of its row names the entry it takes back: the entry of that
+ * answer. Without the name, the room takes back the newest entry of the match, which can be a
+ * helper's entry that came in after the answer.
  */
-async function sendFromRow(...commands) {
+const naming = (command, answer) =>
+  command.type === "undo" && answer ? { ...command, entryVersion: answer.version } : command;
+
+/** What a results row showed for the match after `answer`, by control name, or null if unknown. */
+function rowBaseOf(answer, matchId) {
+  const match = answer?.adminSnapshot?.matches?.find((m) => m.id === matchId);
+  return match ? inputValuesOf(match) : null;
+}
+
+/**
+ * Sends the commands of a results row one after the other, each after the room answered the one
+ * before, and draws the result. A command that follows an answer goes with the version of that
+ * answer (`previous` for the first, if the commands waited for an earlier answer of the row), so the
+ * room refuses it when another device changed the match after that answer. The first refused
+ * command stops the row. The organiser may have left the step while a command was on its way: then
+ * the page redraws as for a change from outside, which leaves a form step alone. "Gespeichert."
+ * comes last and only if no notice about a dropped entry came up meanwhile, because that notice
+ * tells the organiser more. Answers the last answer when the room took every command, else null.
+ */
+async function sendFromRow(commands, previous = null) {
   const droppedBefore = droppedNotices;
+  let answer = previous;
   for (const [sent, command] of commands.entries()) {
-    if (await send(command, { quiet: true })) continue;
+    const body = await send(naming(command, answer), { quiet: true, previous: answer });
+    if (body) {
+      answer = body;
+      continue;
+    }
     // An earlier command of the row was saved: the row shows that, not the entry before it.
     if (sent > 0 && step === "results") redrawKeepingInput();
-    return false;
+    return null;
   }
   if (step === "results") redrawKeepingInput();
   else showLiveChange();
   if (droppedNotices === droppedBefore) notice(t.common.saved, "ok");
-  return true;
+  return answer;
 }
 
 /**
@@ -1576,9 +1604,8 @@ function paintRowCue(row, phase) {
   if (cue.busy) row.setAttribute("aria-busy", cue.busy);
   else row.removeAttribute("aria-busy");
   const status = row.querySelector(".row-status");
-  if (!status) return;
-  status.hidden = cue.status === null;
-  status.textContent = cue.status ?? "";
+  // The line keeps its height when it is empty, so the rows below do not move.
+  if (status) status.textContent = cue.status ?? "";
 }
 
 /**
@@ -1600,7 +1627,7 @@ const rowGuard = createRowGuard({
 const rowAction = (matchId, commands) => () => {
   const planned = commands();
   if (planned === null) return Promise.resolve("ignored");
-  return rowGuard.run(matchId, planned, (list) => sendFromRow(...list));
+  return rowGuard.run(matchId, planned, sendFromRow);
 };
 
 function renderResults() {
@@ -1676,9 +1703,9 @@ function renderResults() {
       h(
         "td",
         {},
-        m.status === "scheduled" ? "" : scoreInputs(m, "s", m.score),
+        m.status === "scheduled" ? "" : scoreInputs(m, "s"),
         offersPenalties(m)
-          ? h("span", { class: "pen" }, `${t.helper.penalties} `, scoreInputs(m, "p", m.penalties))
+          ? h("span", { class: "pen" }, `${t.helper.penalties} `, scoreInputs(m, "p"))
           : null,
         m.needsPenalties ? h("small", { class: "warn", text: t.helper.finishBlocked }) : null,
       ),
@@ -2217,18 +2244,18 @@ function redrawKeepingInput() {
 }
 
 /**
- * Draws the step again after the room refused a command of a results row as a conflict. A row
- * with a typed entry keeps the whole entry, also the half the organiser did not touch, so it can
- * be sent again; nothing of it was saved. A row without one shows the new state.
+ * Draws the step again after the room refused a command of a results row as a conflict. The row
+ * keeps what the organiser changed (`keptAfterConflict`, from `base` when the command followed an
+ * earlier answer), so it can be sent again; nothing of it was saved. Every other input shows the
+ * new state.
  */
-function redrawKeepingRow(matchId) {
+function redrawKeepingRow(matchId, base) {
   const before = step === "results" && matchId ? matchRow(matchId) : null;
   const held = before ? readRowInput(before, document.activeElement) : null;
   render();
   const row = held ? matchRow(matchId) : null;
   if (!row) return;
-  const typed = Object.keys(held.typed).length > 0 ? { ...held.shown, ...held.typed } : {};
-  writeRowInput(row, { typed, focus: held.focus });
+  writeRowInput(row, { typed: keptAfterConflict({ before: held, base }), focus: held.focus });
 }
 
 // The clock alone moves expected times and overdue hints on the overview: draw it again when one

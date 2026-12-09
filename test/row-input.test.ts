@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { freshRowOf, readRowInput } from "../public/js/detail/row-dom.js";
-import { keepRowInput, lostInputNotice, resultKey } from "../public/js/detail/row-input.js";
+import {
+  inputValuesOf,
+  keepRowInput,
+  keptAfterConflict,
+  lostInputNotice,
+  resultKey,
+} from "../public/js/detail/row-input.js";
 import { FakeNode } from "./helpers/fake-dom";
 
 const asRow = (node: FakeNode) => node as never;
@@ -220,6 +226,55 @@ describe("keepRowInput", () => {
       typed: { "s-home": "3", "s-away": "1" },
       focus: "s-home",
       dropped: false,
+    });
+  });
+});
+
+describe("keptAfterConflict", () => {
+  it("keeps only the typed half after the row's first command was refused", () => {
+    const before = rowBefore({ shown: { "s-home": "1", "s-away": "1" }, typed: { "s-home": "4" } });
+    expect(keptAfterConflict({ before, base: null })).toEqual({ "s-home": "4" });
+  });
+
+  it("keeps nothing when nothing was typed", () => {
+    const before = rowBefore({ shown: { "s-home": "1", "s-away": "1" } });
+    expect(keptAfterConflict({ before, base: null })).toEqual({});
+  });
+
+  it("keeps only what differs from the answer the refused command followed", () => {
+    // The first save brought 2:1, a helper's goal drew 2:2, and the row kept the queued 3:1:
+    // the away 1 reads as typed against 2:2, but it is the value of the organiser's own save.
+    const before = rowBefore({
+      shown: { "s-home": "2", "s-away": "2" },
+      typed: { "s-home": "3", "s-away": "1" },
+    });
+    const base = inputValuesOf({ score: { home: 2, away: 1 }, penalties: null });
+    expect(keptAfterConflict({ before, base })).toEqual({ "s-home": "3" });
+  });
+
+  it("keeps a value equal to the newer draw when it differs from the answer it followed", () => {
+    const before = rowBefore({ shown: { "s-home": "2", "s-away": "0" } });
+    const base = inputValuesOf({ score: { home: 2, away: 1 }, penalties: null });
+    expect(keptAfterConflict({ before, base })).toEqual({ "s-away": "0" });
+  });
+
+  it("compares numbers, so 03 equals 3", () => {
+    const before = rowBefore({
+      shown: { "s-home": "1", "s-away": "1" },
+      typed: { "s-home": "03" },
+    });
+    const base = inputValuesOf({ score: { home: 3, away: 1 }, penalties: null });
+    expect(keptAfterConflict({ before, base })).toEqual({});
+  });
+});
+
+describe("inputValuesOf", () => {
+  it("names the value of each input of a row, 0 for a value the match does not have", () => {
+    expect(inputValuesOf({ score: { home: 2, away: 1 }, penalties: null })).toEqual({
+      "s-home": "2",
+      "s-away": "1",
+      "p-home": "0",
+      "p-away": "0",
     });
   });
 });

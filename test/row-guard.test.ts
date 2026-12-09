@@ -85,6 +85,21 @@ describe("createRowGuard", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("hands the waiting commands the answer of the commands before, and the first commands none", async () => {
+    const guard = createRowGuard<string, string>();
+    const previous: (string | null)[] = [];
+    const first = Promise.withResolvers<string>();
+    const perform = (commands: string, before: string | null) => {
+      previous.push(before);
+      return commands === "score 2:1" ? first.promise : Promise.resolve(`answer to ${commands}`);
+    };
+    const run = guard.run("m1", "score 2:1", perform);
+    await guard.run("m1", "score 3:1", perform);
+    first.resolve("answer v11");
+    await run;
+    expect(previous).toEqual([null, "answer v11"]);
+  });
+
   it("drops the waiting click when the room refuses the first commands", async () => {
     const guard = createRowGuard<string>();
     const room = slowRoom();

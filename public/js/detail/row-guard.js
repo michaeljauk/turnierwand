@@ -2,7 +2,9 @@
 // send with the version from before the first answer, and the room could refuse it as a conflict
 // although the first command went through. So a click during the wait does not send at once: the
 // same commands again are ignored, other commands wait and go out after the first answer, if the
-// room took the first commands. Pure: no page, no DOM; the page tells it the row key.
+// room took the first commands. The waiting commands get that answer, so they can name the version
+// they follow: a change from another device after it makes the room refuse them. Pure: no page, no
+// DOM; the page tells it the row key.
 
 /**
  * @typedef {"idle" | "sending" | "queued"} RowPhase `sending`: commands of the row are on their
@@ -15,6 +17,7 @@ const sameCommands = (/** @type {unknown} */ a, /** @type {unknown} */ b) =>
 
 /**
  * @template T
+ * @template [A=unknown] What `perform` answers when the room took the commands.
  * @param {{ onChange?: (key: string, phase: RowPhase) => void }} [options] `onChange` hears each
  *   change of a row's phase, so the page can mark the row.
  */
@@ -32,15 +35,18 @@ export function createRowGuard({ onChange = () => {} } = {}) {
     /** True while a command of the row is on its way. @param {string} key */
     busy: (key) => rows.has(key),
     /**
-     * Sends the commands of a click with `perform`, which answers true when the room took them.
-     * During the wait, a click with the same commands as those on their way is ignored, and a click
-     * with other commands replaces the waiting ones: the last click wins. The waiting commands go
-     * out after the room took the commands before; after a refusal or an error they are dropped,
-     * so nothing goes out on a state that the organiser has not seen.
+     * Sends the commands of a click with `perform`, which answers the room's answer when the room
+     * took them, and a falsy value when it refused them. During the wait, a click with the same
+     * commands as those on their way is ignored, and a click with other commands replaces the
+     * waiting ones: the last click wins. The waiting commands go out after the room took the
+     * commands before, and `perform` gets that answer as `previous` (null for the first commands).
+     * The waiting commands carry the values of their click, which can be older than a change from
+     * another device. So `perform` must send them with the version of `previous`; the room then
+     * refuses them when the match changed after it. After a refusal or an error they are dropped.
      *
      * @param {string} key
      * @param {T} commands
-     * @param {(commands: T) => Promise<boolean>} perform
+     * @param {(commands: T, previous: A | null) => Promise<A | null | false>} perform
      * @returns {Promise<"sent" | "queued" | "ignored">}
      */
     async run(key, commands, perform) {
@@ -55,10 +61,13 @@ export function createRowGuard({ onChange = () => {} } = {}) {
       rows.set(key, row);
       onChange(key, "sending");
       try {
-        while ((await perform(row.sending)) && row.next !== null) {
+        /** @type {A | null | false} */
+        let answer = await perform(row.sending, null);
+        while (answer && row.next !== null) {
           row.sending = row.next;
           row.next = null;
           onChange(key, "sending");
+          answer = await perform(row.sending, answer);
         }
       } finally {
         rows.delete(key);
