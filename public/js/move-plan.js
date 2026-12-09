@@ -5,6 +5,8 @@
 // another by match plus pause minutes from the earliest kick-off of the stage. A test compares
 // both on the same input (test/move-plan.test.ts).
 
+import { conflictKey, scheduleConflicts } from "./schedule-conflicts.js";
+
 /** How a match takes a slot that another match holds. */
 export const MOVE_MODES = Object.freeze(/** @type {const} */ (["swap", "insert"]));
 
@@ -19,7 +21,9 @@ export const DEFAULT_MOVE_MODE = "swap";
  * @typedef {{ id: string, matchMinutes: number, pauseMinutes: number, fields: number }} PlanStage
  * @typedef {{ scheduledAt: string, field: number }} Place
  * @typedef {{ id: string, number: number, from: Place, to: Place }} Change
- * @typedef {{ kind: string, teamId?: string }} Side One side of a match, as the snapshot names it.
+ * @typedef {import("./schedule-conflicts.js").Conflict} Conflict
+ * @typedef {import("./schedule-conflicts.js").ConflictMatch} ConflictMatch
+ * @typedef {import("./schedule-conflicts.js").ConflictStage} ConflictStage
  */
 
 const MINUTE_MS = 60_000;
@@ -139,63 +143,92 @@ export function moveChanges({ stage, matches, order }) {
 }
 
 /**
- * The snapshot as it will be after the reorder: the matches of the stage at their new places, in
- * the snapshot's own order (time, then number). Everything else stays.
+ * True when the room gives every match of the stage back its time and field for the current
+ * order. That holds when each slot is full and the times follow the stage's timing. A plan with
+ * gaps (a slot with fewer matches than fields), or a plan made before the timing changed, moves
+ * matches on any reorder; then sending the old order back cannot restore the old times.
  *
- * @template {{ matches: PlanMatch[] }} Snap
+ * @param {{ stage: PlanStage, matches: readonly PlanMatch[] }} plan `matches` are the matches of
+ *   the stage, in play order (`stageMatches`).
+ */
+export const keepsPlan = ({ stage, matches }) =>
+  moveChanges({ stage, matches, order: matches.map((m) => m.id) }).length === 0;
+
+/**
+ * The matches of the stage at their new places and the other matches as they are, in the given
+ * order, as the room stores them.
+ *
+ * @template {PlanMatch} M
+ * @param {readonly M[]} matches every match of the tournament
+ * @param {{ stage: PlanStage, order: readonly string[] }} plan
+ * @returns {M[]}
+ */
+function placed(matches, { stage, order }) {
+  const places = placesByMatch({ stage, matches: stageMatches(matches, stage.id), order });
+  return matches.map((m) => ({ ...m, ...places.get(m.id) }));
+}
+
+/**
+ * The snapshot as it will be after the reorder: the matches of the stage at their new places, in
+ * the view and in the stored state. Everything else stays.
+ *
+ * @template {{ matches: PlanMatch[], state: { matches: PlanMatch[] } }} Snap
  * @param {Snap} snap
  * @param {{ stage: PlanStage, order: readonly string[] }} plan
  * @returns {Snap}
  */
-export function withOrder(snap, { stage, order }) {
-  const places = placesByMatch({ stage, matches: stageMatches(snap.matches, stage.id), order });
-  const matches = snap.matches
-    .map((m) => ({ ...m, ...places.get(m.id) }))
-    .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt) || a.number - b.number);
-  return { ...snap, matches };
+export function withOrder(snap, plan) {
+  return {
+    ...snap,
+    // The view lists the matches by time, then number.
+    matches: placed(snap.matches, plan).sort(
+      (a, b) => a.scheduledAt.localeCompare(b.scheduledAt) || a.number - b.number,
+    ),
+    state: { ...snap.state, matches: placed(snap.state.matches, plan) },
+  };
 }
 
 /**
- * The teams that the new order puts into two matches of one slot, and the plan before did not:
- * the room reports such a clash as a conflict after the save. Only named teams count; a
- * placeholder such as "1. Gruppe A" is decided later. With one field a slot holds one match, so
- * there is never a clash.
+ * The conflicts that the room lists after the reorder and did not list before, with the room's
+ * rule (`scheduleConflicts`) over the whole tournament: teams twice at one time, also teams that
+ * are not known yet (the winner of a semifinal), a match before its source ends, two matches on
+ * one field. Each conflict names its matches as the room will store them.
  *
  * @param {{
+ *   state: { stages: readonly (PlanStage & ConflictStage)[], matches: readonly (PlanMatch & ConflictMatch)[] },
  *   stage: PlanStage,
- *   matches: readonly (PlanMatch & { home: Side, away: Side })[],
  *   order: readonly string[],
- * }} plan `matches` are the matches of the stage.
- * @returns {{ teamId: string, scheduledAt: string }[]}
+ * }} plan `state` is the stored state of the snapshot.
+ * @returns {Conflict[]}
  */
-export function newClashes({ stage, matches, order }) {
-  const before = clashesOf(matches, (m) => m.scheduledAt);
-  const places = placesByMatch({ stage, matches, order });
-  const after = clashesOf(matches, (m) => places.get(m.id)?.scheduledAt ?? m.scheduledAt);
-  return [...after]
-    .filter((key) => !before.has(key))
-    .map((key) => {
-      const [scheduledAt = "", teamId = ""] = key.split("|");
-      return { teamId, scheduledAt };
-    });
+export function newConflicts({ state, stage, order }) {
+  const before = new Set(scheduleConflicts(state).map(conflictKey));
+  const after = scheduleConflicts({
+    stages: state.stages,
+    matches: placed(state.matches, { stage, order }),
+  });
+  return after.filter((c) => !before.has(conflictKey(c)));
 }
 
 /**
- * "time|team" of every team that plays twice at one time.
+ * The teams that two overlapping matches both name, each once, in the order of the conflicts.
+ * A team that a placeholder stands for (the winner of a semifinal) is not known yet.
  *
- * @param {readonly { home: Side, away: Side }[]} matches
- * @param {(m: any) => string} timeOf
+ * @param {{ conflicts: readonly Conflict[], matches: readonly ConflictMatch[] }} plan
+ * @returns {string[]}
  */
-function clashesOf(matches, timeOf) {
-  const seen = new Set();
-  const twice = new Set();
-  for (const m of matches) {
-    for (const side of [m.home, m.away]) {
-      if (side.kind !== "team") continue;
-      const key = `${timeOf(m)}|${side.teamId}`;
-      if (seen.has(key)) twice.add(key);
-      seen.add(key);
-    }
+export function teamsTwice({ conflicts, matches }) {
+  const byId = new Map(matches.map((m) => [m.id, m]));
+  /** @param {string} id */
+  const teamsOf = (id) => {
+    const m = byId.get(id);
+    return m ? [m.home, m.away].flatMap((side) => (side.kind === "team" ? [side.teamId] : [])) : [];
+  };
+  const teams = new Set();
+  for (const c of conflicts) {
+    if (c.kind !== "participantOverlap") continue;
+    const other = new Set(teamsOf(c.detail));
+    for (const teamId of teamsOf(c.matchId)) if (other.has(teamId)) teams.add(teamId);
   }
-  return twice;
+  return [...teams];
 }

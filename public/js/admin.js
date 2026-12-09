@@ -43,9 +43,10 @@ import { createRenamer } from "./team-rename.js";
 import { bindTeamRow, showStoredTeam } from "./team-row.js";
 import { wireTemplateBox } from "./template-copy.js";
 import { toast } from "./toast.js";
+import { conflictText } from "./conflict-text.js";
 import { createMover } from "./match-move.js";
-import { placesOf, stageMatches, withOrder } from "./move-plan.js";
-import { openMoveSheet, placeWords } from "./move-sheet.js";
+import { keepsPlan, stageMatches, withOrder } from "./move-plan.js";
+import { moveToast, openMoveSheet } from "./move-sheet.js";
 import {
   FIELD_NOUNS,
   fieldLabel,
@@ -184,7 +185,8 @@ const send = createSender({
     draft = {};
     redrawKeepingRow(command.matchId);
     checkNotices += 1;
-    notice(t.errors.versionConflict);
+    // A move saves at once, so there is nothing to save again: the page shows the room's plan.
+    notice(command.type === "reorderMatches" ? t.schedule.moveConflict : t.errors.versionConflict);
   },
   showProblem: (body) => {
     checkNotices += 1;
@@ -1054,21 +1056,6 @@ function renderGroups() {
 const chipFor = (match) =>
   hasSeveralFields(snap.matches) ? fieldChip(match, fieldNounOf(snap)) : null;
 
-function conflictText(c) {
-  const match = snap.matches.find((m) => m.id === c.matchId);
-  const number = (id) => snap.matches.find((m) => m.id === id)?.number ?? id;
-  // With one field the sentence has no field to name.
-  const text =
-    c.kind === "fieldOverlap" && !hasSeveralFields(snap.matches)
-      ? t.schedule.fieldOverlapOne
-      : (t.schedule[c.kind] ?? c.kind);
-  return fmt(text, {
-    match: number(c.matchId),
-    other: number(c.detail),
-    field: match ? fieldLabel(t, fieldNounOf(snap), match.field) : "",
-  });
-}
-
 function renderSchedule() {
   const parts = [h("h2", { text: t.steps.schedule })];
   // With one field the column says nothing. Its cells stay in the row, hidden, because the phone
@@ -1087,17 +1074,14 @@ function renderSchedule() {
     // A drop changes this copy (`draggable`), then saves it at once.
     const dropOrder = [...order];
     const onDrop = (to) => () => {
-      const moved = matches.find((m) => m.id === dropOrder[to]);
-      const place = placesOf({ stage, start: matches[0].scheduledAt, count: order.length })[to];
+      const after = [...dropOrder];
+      const moved = matches.find((m) => m.id === after[to]);
       void moveMatch({
         stageId: stage.id,
         before: order,
-        after: [...dropOrder],
+        after,
         version: drawn.version,
-        text: fmt(t.schedule.moved, {
-          match: fmt(t.common.matchNumber, { n: moved.number }),
-          at: placeWords(snap).at(place),
-        }),
+        ...moveToast({ snap: drawn, stage, match: moved, order: after, other: null }),
       });
     };
     parts.push(
@@ -1120,6 +1104,10 @@ function renderSchedule() {
           : [
               // A stage with one match has no other slot to move it to.
               movable ? h("p", { class: "hint", text: t.schedule.moveHint }) : null,
+              // A drag saves at once, so the note stands here and not only in the sheet.
+              movable && !keepsPlan({ stage, matches })
+                ? h("p", { class: "hint move-gap", text: t.schedule.gapNote })
+                : null,
               h(
                 "div",
                 { class: "table-wrap" },
@@ -1168,14 +1156,8 @@ function renderSchedule() {
                             stage,
                             match: m,
                             returnFocus: () => focusMoveButton(m.id),
-                            onConfirm: ({ before, after, text }) =>
-                              moveMatch({
-                                stageId: stage.id,
-                                before,
-                                after,
-                                version: drawn.version,
-                                text,
-                              }),
+                            onConfirm: (move) =>
+                              moveMatch({ stageId: stage.id, version: drawn.version, ...move }),
                           }),
                       });
                       return draggable(
@@ -1208,7 +1190,9 @@ function renderSchedule() {
                 : h(
                     "ul",
                     { class: "issues" },
-                    conflicts.map((c) => h("li", { class: "warning", text: conflictText(c) })),
+                    conflicts.map((c) =>
+                      h("li", { class: "warning", text: conflictText(snap, c) }),
+                    ),
                   ),
             ],
       ),
@@ -1238,11 +1222,17 @@ let moveDrawn = null;
 const moveMatch = createMover({
   write: async (command, options) => {
     const answer = await send(command, options);
-    if (answer) renderKeepingMoveFocus();
+    if (answer) {
+      moveShown = null;
+      moveDrawn = null;
+      // The toast confirms the move; an older notice (a lost answer) is no longer true.
+      notice("");
+      renderKeepingMoveFocus();
+    }
     return answer;
   },
   showPlan: ({ stageId, order }) => {
-    const stage = snap.stages.find((s) => s.id === stageId);
+    const stage = snap.state.stages.find((s) => s.id === stageId);
     moveDrawn = snap;
     moveShown = withOrder(snap, { stage, order });
     snap = moveShown;

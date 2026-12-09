@@ -7,16 +7,20 @@
 // preview, whose summary sits in a polite live region. Closing gives the focus back to the button
 // that opened the sheet.
 
+import { conflictText } from "./conflict-text.js";
 import { fmt, h, participantName, t, teamName, timeOf } from "./core.js";
 import { fieldLabel, fieldNounOf, hasSeveralFields } from "./fields.js";
 import {
   DEFAULT_MOVE_MODE,
   MOVE_MODES,
+  keepsPlan,
   moveChanges,
   movedOrder,
-  newClashes,
-  placesOf,
+  newConflicts,
+  placesByMatch,
   stageMatches,
+  teamsTwice,
+  withOrder,
 } from "./move-plan.js";
 import { onLeave } from "./page.js";
 
@@ -47,8 +51,44 @@ export function placeWords(snap) {
 }
 
 /**
- * Opens the sheet for `match`. `onConfirm` gets the new order of the stage and the sentence for
- * the toast; the sheet closes right after it. `returnFocus` puts the focus back on the row's
+ * The toast of a saved move. It offers the undo only when the old order brings back every old
+ * time (`keepsPlan`); otherwise it says how many other matches got a new time, because the room
+ * closed the gaps of the plan and the undo could not open them again.
+ *
+ * @param {{
+ *   snap: any,
+ *   stage: { id: string, matchMinutes: number, pauseMinutes: number, fields: number },
+ *   match: { id: string, number: number },
+ *   order: string[],
+ *   other: { number: number } | null,
+ * }} move `order` is the new order of the stage; `other` is the match of a swap.
+ * @returns {{ text: string, undoable: boolean }}
+ */
+export function moveToast({ snap, stage, match, order, other }) {
+  const matches = stageMatches(snap.matches, stage.id);
+  const { at } = placeWords(snap);
+  const numberOf = (m) => fmt(t.common.matchNumber, { n: m.number });
+  const place = placesByMatch({ stage, matches, order }).get(match.id) ?? match;
+  const moved = fmt(t.schedule.moved, { match: numberOf(match), at: at(place) });
+  if (keepsPlan({ stage, matches })) {
+    const text = other
+      ? fmt(t.schedule.swapped, { match: numberOf(match), other: numberOf(other) })
+      : moved;
+    return { text, undoable: true };
+  }
+  const others = moveChanges({ stage, matches, order }).filter((c) => c.id !== match.id).length;
+  const retimed =
+    others === 0
+      ? ""
+      : others === 1
+        ? t.schedule.retimedOne
+        : fmt(t.schedule.retimed, { n: others });
+  return { text: [moved, retimed].filter(Boolean).join(" "), undoable: false };
+}
+
+/**
+ * Opens the sheet for `match`. `onConfirm` gets the new order of the stage and the toast
+ * (`moveToast`); the sheet closes right after it. `returnFocus` puts the focus back on the row's
  * button as the page shows it then: a redraw may have replaced the button that opened the sheet.
  *
  * @param {{
@@ -56,14 +96,15 @@ export function placeWords(snap) {
  *   stage: { id: string, matchMinutes: number, pauseMinutes: number, fields: number },
  *   match: { id: string, number: number },
  *   returnFocus: () => void,
- *   onConfirm: (move: { before: string[], after: string[], text: string }) => void,
+ *   onConfirm: (move: { before: string[], after: string[], text: string, undoable: boolean }) => void,
  * }} sheet
  */
 export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
   const matches = stageMatches(snap.matches, stage.id);
   const order = matches.map((m) => m.id);
   const from = order.indexOf(match.id);
-  const places = placesOf({ stage, start: matches[0].scheduledAt, count: order.length });
+  // A plan with gaps changes more than the picked matches; the sheet says so before the pick.
+  const keeps = keepsPlan({ stage, matches });
   const { at, placeText } = placeWords(snap);
   const numberOf = (m) => fmt(t.common.matchNumber, { n: m.number });
   const pairing = (m) =>
@@ -83,6 +124,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
     clashLine,
   );
   const changeList = h("ul", { class: "move-changes" });
+  const conflictList = h("ul", { class: "move-conflicts" });
   const confirm = h("button", { type: "submit", class: "button", text: t.schedule.confirmMove });
 
   /** The preview of the picked slot and mode, or the prompt to pick one. */
@@ -92,16 +134,16 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
       summary.textContent = t.schedule.pickSlot;
       clashLine.hidden = true;
       changeList.replaceChildren();
+      conflictList.replaceChildren();
       return;
     }
-    const changes = moveChanges({ stage, matches, order: after() });
+    const next = after();
+    const changes = moveChanges({ stage, matches, order: next });
     const moved = changes.find((c) => c.id === match.id);
     const others = changes.length - (moved ? 1 : 0);
-    const clashes = newClashes({ stage, matches, order: after() });
-    clashLine.hidden = clashes.length === 0;
-    clashLine.textContent = clashText(clashes);
+    showConflicts(newConflicts({ state: snap.state, stage, order: next }), next);
     summary.textContent = [
-      fmt(t.schedule.movedTo, { match: numberOf(match), at: at(moved?.to ?? places[from]) }),
+      fmt(t.schedule.movedTo, { match: numberOf(match), at: at(moved?.to ?? match) }),
       others === 0
         ? ""
         : fmt(others === 1 ? t.schedule.othersChangeOne : t.schedule.othersChange, { n: others }),
@@ -123,20 +165,40 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
     );
   }
 
-  /** One warning for every team that the move puts twice into one slot. */
-  function clashText(clashes) {
-    const [first] = clashes;
-    if (!first) return "";
-    if (clashes.length === 1) {
-      return fmt(t.schedule.clashesOne, {
-        team: teamName(snap, first.teamId),
-        time: timeOf(first.scheduledAt),
-      });
+  /**
+   * The warning about every conflict the room will list after the move and did not list before:
+   * one line with their number and the teams that play twice, then each conflict in the words of
+   * the schedule step, named as the plan reads after the move.
+   */
+  function showConflicts(conflicts, next) {
+    clashLine.hidden = conflicts.length === 0;
+    if (conflicts.length === 0) {
+      clashLine.textContent = "";
+      conflictList.replaceChildren();
+      return;
     }
-    return fmt(t.schedule.clashes, {
-      n: clashes.length,
-      teams: clashes.map((clash) => teamName(snap, clash.teamId)).join(", "),
-    });
+    const teams = teamsTwice({ conflicts, matches: snap.state.matches });
+    const teamLine =
+      teams.length === 0
+        ? ""
+        : teams.length === 1
+          ? fmt(t.schedule.clashesOne, { team: teamName(snap, teams[0]) })
+          : fmt(t.schedule.clashes, {
+              n: teams.length,
+              teams: teams.map((teamId) => teamName(snap, teamId)).join(", "),
+            });
+    clashLine.textContent = [
+      conflicts.length === 1
+        ? t.schedule.conflictsNewOne
+        : fmt(t.schedule.conflictsNew, { n: conflicts.length }),
+      teamLine,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const view = withOrder(snap, { stage, order: next });
+    conflictList.replaceChildren(
+      ...conflicts.map((c) => h("li", { class: "warning", text: conflictText(view, c) })),
+    );
   }
 
   const slotRadios = matches.map((m, i) => {
@@ -155,7 +217,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
           showPreview();
         },
       }),
-      h("span", { class: "move-slot-when", text: placeText(places[i]) }),
+      h("span", { class: "move-slot-when", text: placeText(m) }),
       h(
         "span",
         { class: "move-slot-match" },
@@ -165,6 +227,9 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
     );
   });
 
+  // Only a plan without gaps gives a swapped match exactly the old time.
+  const modeText = (value) =>
+    value === "swap" && !keeps ? t.schedule.swapInOrder : t.schedule.modes[value];
   const modeRadios = MOVE_MODES.map((value) =>
     h(
       "label",
@@ -179,7 +244,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
           showPreview();
         },
       }),
-      h("span", { text: t.schedule.modes[value] }),
+      h("span", { text: modeText(value) }),
     ),
   );
 
@@ -200,12 +265,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
           onConfirm({
             before: order,
             after: next,
-            text: other
-              ? fmt(t.schedule.swapped, { match: numberOf(match), other: numberOf(other) })
-              : fmt(t.schedule.moved, {
-                  match: numberOf(match),
-                  at: at(places[next.indexOf(match.id)]),
-                }),
+            ...moveToast({ snap, stage, match, order: next, other }),
           });
           close();
         },
@@ -214,8 +274,9 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
       h(
         "p",
         { class: "muted" },
-        fmt(t.schedule.sheetNow, { match: pairing(match), at: at(places[from]) }),
+        fmt(t.schedule.sheetNow, { match: pairing(match), at: at(match) }),
       ),
+      keeps ? null : h("p", { class: "hint move-gap", text: t.schedule.gapNote }),
       h(
         "fieldset",
         { class: "move-slots" },
@@ -232,6 +293,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
           modeRadios,
         ),
         preview,
+        conflictList,
         changeList,
         h(
           "div",

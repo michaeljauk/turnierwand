@@ -32,6 +32,7 @@ const MOVE = {
   after: ["c", "b", "a"],
   version: 10,
   text: "Spiel 3 und Spiel 1 getauscht.",
+  undoable: true,
 };
 
 describe("moving a match", () => {
@@ -53,6 +54,13 @@ describe("moving a match", () => {
     expect(page.toasts.map((t) => [t.text, t.action?.label])).toEqual([
       ["Spiel 3 und Spiel 1 getauscht.", "Rückgängig"],
     ]);
+  });
+
+  it("says what the room did and offers no undo when the old order cannot bring back the times", async () => {
+    const page = mover([{ version: 11 }]);
+    await page.move({ ...MOVE, text: "Spiel 3 spielt jetzt um 10:00.", undoable: false });
+    expect(page.toasts).toEqual([{ text: "Spiel 3 spielt jetzt um 10:00." }]);
+    expect(page.written).toHaveLength(1);
   });
 
   it("shows the room's state and offers no undo when the room refuses the move", async () => {

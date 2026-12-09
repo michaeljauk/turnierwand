@@ -1163,6 +1163,22 @@ input[aria-invalid="true"] {
   color: var(--warn);
 }
 
+.move-conflicts {
+  max-height: 6rem;
+  overflow-y: auto;
+  margin: 0 0 var(--s2);
+  padding-left: var(--s5);
+  color: var(--warn);
+}
+
+.move-conflicts:empty {
+  display: none;
+}
+
+.move-gap {
+  margin: 0 0 var(--s3);
+}
+
 .move-changes {
   max-height: 7.5rem;
   overflow-y: auto;
@@ -1220,7 +1236,8 @@ input[aria-invalid="true"] {
     min-height: 9rem;
   }
 
-  .move-changes {
+  .move-changes,
+  .move-conflicts {
     max-height: 5rem;
   }
 }

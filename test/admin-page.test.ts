@@ -5,15 +5,27 @@ import { issueItems } from "../public/js/error-text.js";
 import { logoValidity, revealInvalid } from "../public/js/settings-form.js";
 import { timingChanged } from "../public/js/groups-plan.js";
 import { messagesFor, uiCatalogJson } from "../src/i18n";
-import { PARTICIPANT_COMMANDS, UNDOABLE, resultCommandSchema } from "../src/room/commands";
+import {
+  PARTICIPANT_COMMANDS,
+  UNDOABLE,
+  applyAdminCommand,
+  resultCommandSchema,
+} from "../src/room/commands";
 import { OPEN_STEP_EVENT } from "../public/js/detail/structure.js";
 import { needsWinner } from "../public/js/match-rules.js";
-import { baseSettings, call, command, signInAs, setUpCup } from "./helpers/api";
+import {
+  baseSettings,
+  call,
+  command,
+  createTournament,
+  json,
+  signInAs,
+  setUpCup,
+} from "./helpers/api";
 import { adminState, helperCommand, levelKnockout, playGroups } from "./helpers/cup";
 import { FakeDocument, FakeNode } from "./helpers/fake-dom";
 import { SEED } from "./property/support";
-import { retime } from "../src/core/schedule";
-import type { Match, Stage } from "../src/core/types";
+import type { TournamentState } from "../src/core/types";
 
 /**
  * The organiser page runs as a module against a small fake page, with the network in the test's
@@ -182,7 +194,9 @@ class StoredRoom {
       this.change(command.matchId, { score: { ...score, [side]: score[side] + 1 } });
     }
     if (command.type === "finishMatch") this.change(command.matchId, { status: "final" });
-    if (command.type === "reorderMatches") this.reorder(command.stageId, command.order as string[]);
+    if (command.type === "reorderMatches") {
+      this.reorder(command.stageId as string, command.order as string[]);
+    }
     this.version += 1;
     if (command.matchId !== undefined) this.matchChangedAt.set(command.matchId, this.version);
     if (PARTICIPANT_COMMANDS.has(command.type)) this.participantsChangedAt = this.version;
@@ -219,19 +233,13 @@ class StoredRoom {
     return { status: 200, body: { ok: true, version: this.version } };
   }
 
-  /** As the room reorders a stage: `retime` from the earliest kick-off of the stage. */
-  private reorder(stageId: unknown, order: string[]) {
-    const stage = (this.stages as Stage[]).find((x) => x.id === stageId) as Stage;
-    const byId = new Map(this.matches.map((m) => [m.id, m as unknown as Match]));
-    const start = order
-      .map((id) => byId.get(id)?.scheduledAt as string)
-      .reduce((min, at) => (at < min ? at : min));
-    const ordered = order.map((id) => byId.get(id) as Match);
-    const placed = new Map(retime(stage, ordered, start).matches.map((m) => [m.id, m]));
-    this.matches = this.matches.map((m) => {
-      const next = placed.get(m.id as string);
-      return next ? { ...m, scheduledAt: next.scheduledAt, field: next.field } : m;
-    });
+  /** As the room reorders a stage: the room's own `reorderMatches` on the stored tournament. */
+  private reorder(stageId: string, order: string[]) {
+    const { state } = applyAdminCommand(
+      { ...this.snapshot().state, overrides: [] } as unknown as TournamentState,
+      { type: "reorderMatches", expectedVersion: this.version, stageId, order },
+    );
+    this.matches = state.matches as unknown as Record<string, unknown>[];
   }
 
   /** A goal that a helper enters on another device. */
@@ -3136,8 +3144,8 @@ describe("two results rows against the real room behind the Worker, in random or
 });
 
 describe("schedule step: moving a match", () => {
-  const CONFLICT = (JSON.parse(uiCatalogJson("de")) as { errors: { versionConflict: string } })
-    .errors.versionConflict;
+  const CONFLICT = (JSON.parse(uiCatalogJson("de")) as { schedule: { moveConflict: string } })
+    .schedule.moveConflict;
   const FIELD_LABEL = /\b(Feld|Tisch|Platz)\s+\d/;
   const stage = (fields: number) => ({
     id: "groups",
@@ -3175,13 +3183,15 @@ describe("schedule step: moving a match", () => {
     ...more,
   });
   type Page = Awaited<ReturnType<typeof openAdmin>>;
+  /** What the helpers read of a page: the step and the body with dialogs and toasts. */
+  type View = { step: FakeNode; body: FakeNode };
 
   /** Lets every answer and redraw of the page run. */
   const settle = async () => {
     for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0));
   };
   /** Number and time of each schedule row, as drawn. */
-  const rows = (page: Page) =>
+  const rows = (page: View) =>
     page.step
       .find((n) => n.tag === "tr" && n.classes().includes("sortable"))
       .map((row) => {
@@ -3192,12 +3202,12 @@ describe("schedule step: moving a match", () => {
     [...page.room.matches]
       .sort((a, b) => String(a.scheduledAt).localeCompare(String(b.scheduledAt)))
       .map((m) => `${String(m.number)} ${String(m.scheduledAt).slice(11)}`);
-  const sheet = (page: Page) => page.body.find((n) => n.tag === "dialog")[0];
-  const moveButton = (page: Page, n: number) =>
+  const sheet = (page: View) => page.body.find((n) => n.tag === "dialog")[0];
+  const moveButton = (page: View, n: number) =>
     page.step.find(
       (x) => x.tag === "button" && x.attrs["aria-label"] === `Spiel ${n} verschieben`,
     )[0];
-  async function openSheet(page: Page, n: number) {
+  async function openSheet(page: View, n: number) {
     await moveButton(page, n)?.fire("click");
     const dialog = sheet(page);
     if (!dialog) throw new Error("no sheet");
@@ -3215,19 +3225,27 @@ describe("schedule step: moving a match", () => {
   }
   const summary = (dialog: FakeNode) =>
     dialog.find((n) => n.attrs.class === "move-summary")[0]?.text();
-  /** The warning about a team twice in one slot, or null while it is hidden. */
+  /** The warning about new conflicts, or null while it is hidden. */
   const clash = (dialog: FakeNode) => {
     const line = dialog.find((n) => n.attrs.class === "move-clash")[0];
     return line && !line.hidden ? line.text() : null;
   };
-  const changeLines = (dialog: FakeNode) => dialog.find((n) => n.tag === "li").map((n) => n.text());
-  async function confirmMove(page: Page, dialog: FakeNode) {
+  const linesOf = (node: FakeNode, className: string) =>
+    node
+      .find((n) => n.tag === "ul" && n.attrs.class === className)
+      .flatMap((list) => list.find((n) => n.tag === "li"))
+      .map((n) => n.text());
+  const changeLines = (dialog: FakeNode) => linesOf(dialog, "move-changes");
+  const warningLines = (dialog: FakeNode) => linesOf(dialog, "move-conflicts");
+  const gapNote = (node: FakeNode) =>
+    node.find((n) => n.classes().includes("move-gap")).map((n) => n.text());
+  async function confirmMove(page: View, dialog: FakeNode) {
     await dialog.find((n) => n.tag === "form")[0]?.fire("submit");
     await settle();
   }
-  const toastTexts = (page: Page) =>
+  const toastTexts = (page: View) =>
     page.body.find((n) => n.attrs.class === "toast").map((n) => n.text());
-  const undoButton = (page: Page) =>
+  const undoButton = (page: View) =>
     page.body.find((n) => n.attrs.class === "toast-action" && n.text() === "Rückgängig")[0];
 
   describe("with one field", () => {
@@ -3304,12 +3322,17 @@ describe("schedule step: moving a match", () => {
       expect(summary(dialog)).toBe(
         "Spiel 8 spielt um 09:00 auf Tisch 2. 1 weiteres Spiel bekommt eine neue Zeit.",
       );
-      // The swap puts the teams of Spiel 8 into the 09:00 slot and those of Spiel 4 into the
-      // 09:14 slot; both slots hold these teams already.
+      // The swap puts the teams of Spiel 8 into the 09:00 slot and those of Spiel 2 into the
+      // 09:12 slot; both slots hold these teams already.
       expect(clash(dialog)).toBe(
-        "Achtung: 4 Teams spielen dann zweimal zur selben Zeit: " +
-          "FC Team 3, FC Team 4, FC Team 7, FC Team 8.",
+        "Achtung: danach stehen 2 neue Konflikte im Plan. " +
+          "4 Teams spielen dann zweimal zur selben Zeit: " +
+          "FC Team 7, FC Team 8, FC Team 3, FC Team 4.",
       );
+      expect(warningLines(dialog)).toEqual([
+        "Spiel 8: ein Team spielt gleichzeitig Spiel 4.",
+        "Spiel 6: ein Team spielt gleichzeitig Spiel 2.",
+      ]);
       expect(changeLines(dialog)).toEqual([
         "Spiel 8: 09:12, Tisch 4 → 09:00, Tisch 2",
         "Spiel 2: 09:00, Tisch 2 → 09:12, Tisch 4",
@@ -3328,7 +3351,7 @@ describe("schedule step: moving a match", () => {
   });
 
   /** Opens the sheet of match `n` and picks slot `slot`. */
-  async function pick(page: Page, n: number, slot: string, mode?: string) {
+  async function pick(page: View, n: number, slot: string, mode?: string) {
     const dialog = await openSheet(page, n);
     await choose(dialog, "slot", slot);
     if (mode) await choose(dialog, "mode", mode);
@@ -3457,6 +3480,19 @@ describe("schedule step: moving a match", () => {
       expect(roomTimes(page)).toEqual(["1 09:00", "5 09:12", "3 09:24", "4 09:36", "2 09:48"]);
     });
 
+    it("clears the connection notice of a lost answer when a later move saves", async () => {
+      const page = await openAdmin(options(1, 5));
+      page.room.loseAnswer = true;
+      await confirmMove(page, await pick(page, 5, "1"));
+      expect(page.notice()).toMatch(/^Keine Verbindung/);
+      page.liveUpdate();
+      await settle();
+      await confirmMove(page, await pick(page, 4, "0"));
+      expect(page.sent.at(-1)?.expectedVersion).toBe(11);
+      expect(undoButton(page)).toBeDefined();
+      expect(page.notice()).toBe("");
+    });
+
     it("rolls the view back when the room refuses the move for another reason", async () => {
       const page = await openAdmin(options(1, 5));
       page.room.refuseOnce.set("reorderMatches", "badOrder");
@@ -3533,6 +3569,321 @@ describe("schedule step: moving a match", () => {
         },
       ]);
       expect(toastTexts(page)).toEqual(["Spiel 5 verschoben, spielt jetzt um 09:12.Rückgängig"]);
+    });
+  });
+
+  describe("against the real room, in a full plan and in a plan with gaps", () => {
+    const TOURNAMENT_START = "2027-01-09T09:00";
+    // Each plan starts an hour after the tournament start, as a plan made later in the day.
+    const PLAN_START = "2027-01-09T10:00";
+    const timing = { matchMinutes: 10, pauseMinutes: 2 };
+    type Plan = "full" | "gaps" | "finals";
+    const groupOf = (id: string, teams: number[]) => ({
+      id,
+      stageId: "groups",
+      name: `Gruppe ${id}`,
+      entrants: teams.map((n) => ({ kind: "team", teamId: `t${n}` })),
+    });
+
+    /**
+     * The organiser page on a plan in the real room behind the Worker. `full`: one field, four
+     * teams, six matches, each slot full. `gaps`: four fields, five teams, two matches per slot,
+     * so two fields stay free in every slot. `finals`: two groups of four on four fields, then
+     * the semifinals in one slot and the final and the third-place match in the next.
+     */
+    async function openRealPlan(plan: Plan) {
+      vi.resetModules();
+      const slug = `move-${Math.random().toString(36).slice(2, 8)}`;
+      const { cookie } = await signInAs();
+      let version = await createTournament(cookie, slug);
+      const admin = async (cmd: Record<string, unknown>) => {
+        const res = await command(cookie, slug, { ...cmd, expectedVersion: version });
+        const body = await json<{ version: number }>(res);
+        if (res.status !== 200) throw new Error(`${String(cmd.type)}: ${JSON.stringify(body)}`);
+        version = body.version;
+      };
+      const teams = plan === "full" ? 4 : plan === "gaps" ? 5 : 8;
+      const fields = plan === "full" ? 1 : 4;
+      await admin({
+        type: "setTeams",
+        teams: Array.from({ length: teams }, (_, i) => team(i + 1)),
+      });
+      await admin({
+        type: "setStages",
+        stages: [
+          { id: "groups", kind: "group", order: 1, fields, ...timing },
+          ...(plan === "finals"
+            ? [{ id: "finals", kind: "bracket", order: 2, fields, ...timing }]
+            : []),
+        ],
+      });
+      await admin({
+        type: "setGroups",
+        stageId: "groups",
+        groups:
+          plan === "finals"
+            ? [groupOf("A", [1, 2, 3, 4]), groupOf("B", [5, 6, 7, 8])]
+            : [
+                groupOf(
+                  "A",
+                  Array.from({ length: teams }, (_, i) => i + 1),
+                ),
+              ],
+      });
+      await admin({ type: "generateGroupSchedule", stageId: "groups", start: PLAN_START });
+      if (plan === "finals") {
+        await admin({
+          type: "addBracket",
+          stageId: "finals",
+          bracket: { kind: "semifinal", groupIds: ["A", "B"], thirdPlace: true },
+        });
+      }
+      const snapshot = await adminState(cookie, slug);
+      expect(snapshot.state.settings.startAt).toBe(TOURNAMENT_START);
+      const sent: Sent[] = [];
+      vi.stubGlobal("fetch", async (path: string, init: { method?: string; body?: string }) => {
+        if (path.split("?")[0]!.endsWith("/commands")) {
+          sent.push(JSON.parse(init.body ?? "{}") as Sent);
+        }
+        const res = await call(path, {
+          cookie,
+          method: init?.method,
+          ...(init?.body === undefined ? {} : { body: init.body }),
+        });
+        const text = await res.text();
+        return { status: res.status, json: async () => JSON.parse(text) };
+      });
+      const page = new FakeDocument({
+        ui: { locale: "de", ui: JSON.parse(uiCatalogJson("de")) },
+        data: {
+          "turnierwand-snapshot": snapshot,
+          "turnierwand-page": { slug, role: "admin" },
+        },
+      });
+      vi.stubGlobal("Node", FakeNode);
+      vi.stubGlobal("FormData", FakeFormData);
+      vi.stubGlobal("location", { pathname: `/admin/t/${slug}`, search: "?step=schedule" });
+      vi.stubGlobal("history", { pushState: () => {} });
+      vi.stubGlobal("window", { addEventListener: () => {} });
+      vi.stubGlobal("confirm", () => true);
+      vi.stubGlobal("document", page);
+      await import("../public/js/admin.js");
+      const room = () => adminState(cookie, slug);
+      return {
+        step: page.slot("step"),
+        body: page.body,
+        sent,
+        room,
+        /** Each match of a stage: "Spiel N" and its place, as the preview words it. */
+        places: async (stageId = "groups") => {
+          const matches = (await room()).state.matches.filter((m) => m.stageId === stageId);
+          return new Map(matches.map((m) => [`Spiel ${m.number}`, wordsOf(m, fields)]));
+        },
+        numberOf: async (pick: (m: { home: { kind: string } }) => boolean, stageId: string) =>
+          (await room()).state.matches.find((m) => m.stageId === stageId && pick(m))!.number,
+      };
+    }
+
+    /** "um 10:12 auf Feld 2" for the place words "10:12, Feld 2". */
+    const atOf = (place: string) => {
+      const [time, field] = place.split(", ");
+      return field ? `um ${time} auf ${field}` : `um ${time}`;
+    };
+
+    /** "10:12" with one field, "10:12, Feld 2" with several. */
+    const wordsOf = (m: { scheduledAt: string; field: number }, fields: number) =>
+      fields === 1 ? m.scheduledAt.slice(11) : `${m.scheduledAt.slice(11)}, Feld ${m.field}`;
+
+    /** "Spiel N: from → to" for each match whose place the room changed, sorted. */
+    const changedIn = (before: Map<string, string>, after: Map<string, string>) =>
+      [...after]
+        .filter(([match, place]) => before.get(match) !== place)
+        .map(([match, place]) => `${match}: ${before.get(match)} → ${place}`)
+        .sort();
+
+    /** Saves a pick through the sheet; answers the preview's change list and the toast. */
+    async function moveThroughSheet(
+      page: Awaited<ReturnType<typeof openRealPlan>>,
+      n: number,
+      slot: string,
+      mode?: string,
+    ) {
+      const dialog = await pick(page, n, slot, mode);
+      const preview = changeLines(dialog).sort();
+      await confirmMove(page, dialog);
+      return { preview, toast: toastTexts(page)[0] };
+    }
+
+    async function drag(page: View, from: number, to: number) {
+      const sortable = () =>
+        page.step.find((n) => n.tag === "tr" && n.classes().includes("sortable"));
+      const data = new Map<string, string>();
+      const transfer = {
+        get types() {
+          return [...data.keys()];
+        },
+        setData: (type: string, value: string) => data.set(type, value),
+        getData: (type: string) => data.get(type) ?? "",
+        effectAllowed: "",
+      };
+      await sortable()[from]?.fire("dragstart", { dataTransfer: transfer });
+      await sortable()[to]?.fire("drop", { dataTransfer: transfer });
+      await settle();
+    }
+
+    describe("a full plan", () => {
+      it("lists each slot with the time of the match there now and says nothing about gaps", async () => {
+        const page = await openRealPlan("full");
+        const dialog = await openSheet(page, 6);
+        expect(slotLabels(dialog).map((l) => l.text().slice(0, 5))).toEqual([
+          "10:00",
+          "10:12",
+          "10:24",
+          "10:36",
+          "10:48",
+          "11:00",
+        ]);
+        expect(dialog.text()).toContain("jetzt um 11:00.");
+        expect(gapNote(dialog)).toEqual([]);
+        expect(gapNote(page.step)).toEqual([]);
+        expect(dialog.text()).toContain("Tauschen: es bekommt die bisherige Zeit");
+      });
+
+      it("swaps: the preview names what the room changes, and the toast offers the undo", async () => {
+        const page = await openRealPlan("full");
+        const before = await page.places();
+        const { preview, toast } = await moveThroughSheet(page, 6, "1");
+        expect(preview).toEqual(changedIn(before, await page.places()));
+        expect(preview).toEqual(["Spiel 2: 10:12 → 11:00", "Spiel 6: 11:00 → 10:12"]);
+        expect(toast).toBe("Spiel 6 und Spiel 2 getauscht.Rückgängig");
+      });
+
+      it("inserts: the preview names what the room changes, and the toast offers the undo", async () => {
+        const page = await openRealPlan("full");
+        const before = await page.places();
+        const { preview, toast } = await moveThroughSheet(page, 6, "1", "insert");
+        expect(preview).toEqual(changedIn(before, await page.places()));
+        expect(preview).toHaveLength(5);
+        expect(toast).toBe("Spiel 6 verschoben, spielt jetzt um 10:12.Rückgängig");
+      });
+
+      it("drags: the toast names the time the room stored and offers the undo", async () => {
+        const page = await openRealPlan("full");
+        await drag(page, 5, 1);
+        expect((await page.places()).get("Spiel 6")).toBe("10:12");
+        expect(toastTexts(page)).toEqual(["Spiel 6 verschoben, spielt jetzt um 10:12.Rückgängig"]);
+      });
+
+      it("undoes: the room has every time and field of before again", async () => {
+        const page = await openRealPlan("full");
+        const before = await page.places();
+        await moveThroughSheet(page, 6, "1");
+        await undoButton(page)?.fire("click");
+        await settle();
+        expect(page.sent.map((c) => c.type)).toEqual(["reorderMatches", "reorderMatches"]);
+        expect(await page.places()).toEqual(before);
+        expect(toastTexts(page)).toEqual(["Verschiebung zurückgenommen."]);
+      });
+    });
+
+    describe("a plan with gaps", () => {
+      it("lists each slot with the real time and field of the match there now", async () => {
+        const page = await openRealPlan("gaps");
+        const now = await page.places();
+        const dialog = await openSheet(page, 10);
+        const labels = slotLabels(dialog).map((l) => l.text());
+        // Two matches per slot on fields 1 and 2, five slots.
+        expect(labels.map((l) => l.slice(0, 13))).toEqual(
+          [...now.values()].sort().map((place) => place.slice(0, 13)),
+        );
+        expect(labels[2]?.slice(0, 13)).toBe("10:12, Feld 1");
+        expect(dialog.text()).toContain(`jetzt um 10:48 auf Feld 2.`);
+        expect(now.get("Spiel 10")).toBe("10:48, Feld 2");
+        expect(dialog.text()).not.toContain("bekommt die bisherige Zeit");
+        expect(dialog.text()).toContain("Tauschen: die beiden Spiele tauschen ihren Platz");
+      });
+
+      it("says before the pick and on the step that other matches move too", async () => {
+        const page = await openRealPlan("gaps");
+        const note =
+          "Beim Verschieben rücken die Spiele dieser Phase ohne Lücke zusammen, auch Spiele, " +
+          "die du nicht verschiebst. Das lässt sich nicht rückgängig machen.";
+        expect(gapNote(page.step)).toEqual([note]);
+        expect(gapNote(await openSheet(page, 10))).toEqual([note]);
+      });
+
+      it("swaps: the preview names every match the room retimes, and the toast offers no undo", async () => {
+        const page = await openRealPlan("gaps");
+        const before = await page.places();
+        const { preview, toast } = await moveThroughSheet(page, 10, "8");
+        const changed = changedIn(before, await page.places());
+        expect(preview).toEqual(changed);
+        expect(changed.length).toBeGreaterThan(2);
+        expect(toast).toBe(
+          `Spiel 10 verschoben, spielt jetzt ${atOf((await page.places()).get("Spiel 10")!)}. ` +
+            `${changed.length - 1} weitere Spiele haben jetzt eine neue Zeit.`,
+        );
+        expect(undoButton(page)).toBeUndefined();
+      });
+
+      it("inserts: the preview names every match the room retimes, and the toast offers no undo", async () => {
+        const page = await openRealPlan("gaps");
+        const before = await page.places();
+        const { preview, toast } = await moveThroughSheet(page, 10, "0", "insert");
+        const changed = changedIn(before, await page.places());
+        expect(preview).toEqual(changed);
+        expect(toast).toBe(
+          "Spiel 10 verschoben, spielt jetzt um 10:00 auf Feld 1. " +
+            `${changed.length - 1} weitere Spiele haben jetzt eine neue Zeit.`,
+        );
+        expect(undoButton(page)).toBeUndefined();
+      });
+
+      it("drags: the toast says how many matches the room retimed and offers no undo", async () => {
+        const page = await openRealPlan("gaps");
+        const before = await page.places();
+        await drag(page, 9, 0);
+        const changed = changedIn(before, await page.places());
+        expect(toastTexts(page)).toEqual([
+          "Spiel 10 verschoben, spielt jetzt um 10:00 auf Feld 1. " +
+            `${changed.length - 1} weitere Spiele haben jetzt eine neue Zeit.`,
+        ]);
+        expect(undoButton(page)).toBeUndefined();
+      });
+
+      it("offers no undo that would claim the old times back: the room keeps the move", async () => {
+        const page = await openRealPlan("gaps");
+        await moveThroughSheet(page, 10, "8");
+        const moved = await page.places();
+        expect(undoButton(page)).toBeUndefined();
+        expect(page.body.text()).not.toContain("Rückgängig");
+        await settle();
+        expect(page.sent).toHaveLength(1);
+        expect(await page.places()).toEqual(moved);
+      });
+    });
+
+    it("warns about every conflict the room stores when the final and the third-place match swap", async () => {
+      const page = await openRealPlan("finals");
+      const isFinal = (m: { home: { kind: string } }) => m.home.kind === "matchWinner";
+      const isThird = (m: { home: { kind: string } }) => m.home.kind === "matchLoser";
+      const final = await page.numberOf(isFinal, "finals");
+      const third = await page.numberOf(isThird, "finals");
+      expect((await page.room()).conflicts).toEqual([]);
+      const dialog = await openSheet(page, final);
+      const slot = slotLabels(dialog).findIndex((l) => l.text().includes(`Spiel ${third}:`));
+      await choose(dialog, "slot", String(slot));
+      expect(clash(dialog)).toBe("Achtung: danach stehen 8 neue Konflikte im Plan.");
+      const warned = warningLines(dialog).sort();
+      await confirmMove(page, dialog);
+      const stored = (await page.room()).conflicts;
+      expect(stored).toHaveLength(8);
+      // The conflict list of each stage, below its table (match rows list their own issues).
+      const listed = page.step
+        .find((n) => n.tag === "ul" && n.attrs.class === "issues" && n.parent?.tag === "section")
+        .flatMap((list) => list.find((n) => n.tag === "li"))
+        .map((n) => n.text());
+      expect(warned).toEqual(listed.sort());
     });
   });
 });
