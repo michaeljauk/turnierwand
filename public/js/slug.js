@@ -66,3 +66,29 @@ export const typeSlug = (state, slug) =>
   slug === ""
     ? { name: state.name, slug: slugFromName(state.name), edited: false }
     : { name: state.name, slug, edited: true };
+
+/**
+ * The address names to try for `base`, in order: `base`, then `base-2`, `base-3` up to `base-99`,
+ * each shortened so that the number fits into 64 characters.
+ * @param {string} base
+ * @returns {string[]}
+ */
+export function slugCandidates(base) {
+  const candidates = [];
+  for (let n = 1; n < 100; n++) {
+    const suffix = n === 1 ? "" : `-${n}`;
+    candidates.push(`${base.slice(0, MAX_LENGTH - suffix.length).replace(/-+$/, "")}${suffix}`);
+  }
+  return candidates;
+}
+
+/**
+ * The first of the `slugCandidates` of `base` that `taken` does not hold. Null when all 99 are
+ * taken.
+ * @param {string} base
+ * @param {ReadonlySet<string>} taken
+ * @returns {string | null}
+ */
+export function freeSlug(base, taken) {
+  return slugCandidates(base).find((slug) => !taken.has(slug)) ?? null;
+}

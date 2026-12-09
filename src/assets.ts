@@ -69,6 +69,8 @@ export const MODULE_GRAPH: Readonly<Record<string, readonly string[]>> = {
     "detail/structure.js",
     "slug.js",
     "start-time.js",
+    "template-copy.js",
+    "template-copy-core.js",
   ],
   "admin.js": [
     "core.js",
@@ -96,6 +98,9 @@ export const MODULE_GRAPH: Readonly<Record<string, readonly string[]>> = {
     "team-row.js",
     "toast.js",
     "toast-action.js",
+    "template-copy.js",
+    "template-copy-core.js",
+    "start-time.js",
     "fields.js",
     "groups-plan.js",
     "finals-form.js",

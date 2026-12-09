@@ -7,6 +7,7 @@ import type { Issue } from "./core/issues";
 import type { ErrorCode } from "./errors";
 import { normalizeState } from "./core/normalize";
 import { tournamentStateSchema, tournamentStateShape } from "./core/schema";
+import { isLocalDateTime } from "./core/time";
 import type { TournamentState } from "./core/types";
 import { validateTournament } from "./core/validate";
 import {
@@ -27,6 +28,7 @@ import {
   UNDOABLE,
 } from "./room/commands";
 import { publishBlockers } from "./room/publish";
+import { copyStartAt, copyTournament } from "./room/template";
 import {
   buildAdminSnapshot,
   buildPublicSnapshot,
@@ -63,6 +65,30 @@ export const createInputSchema = z.object({
   settings: settingsInputSchema,
 });
 export type CreateInput = z.infer<typeof createInputSchema>;
+
+/** A tournament made from another one: the Worker picked the slug, the organiser the rest. */
+export const copyInputSchema = createInputSchema
+  .pick({ tournamentId: true, orgId: true, slug: true, date: true })
+  .extend({
+    date: createInputSchema.shape.date.refine(
+      (date) => isLocalDateTime(`${date}T00:00`),
+      "not a calendar date",
+    ),
+    name: z.string().trim().min(1).max(120),
+    /** False: the groups of the copy start without teams. */
+    teams: z.boolean(),
+  });
+
+/** What a copy takes from its source (`TournamentRoom.templateSource`). */
+export interface TemplateSource {
+  tournamentId: string;
+  /** The state without the lot seed. */
+  state: TournamentState;
+  venue: string | null;
+  hideRanking: boolean;
+  fieldNoun: FieldNoun;
+  showExpectedTimes: boolean;
+}
 
 export interface AuditEntry {
   seq: number;
@@ -315,16 +341,101 @@ export class TournamentRoom extends DurableObject<Env> {
     const parsed = createInputSchema.safeParse(raw);
     if (!parsed.success) return failure(400, "badRequest", z.prettifyError(parsed.error));
     const input = parsed.data;
+    const state: TournamentState = {
+      settings: input.settings,
+      teams: [],
+      stages: [],
+      groups: [],
+      matches: [],
+      overrides: [],
+    };
+    return this.open(actor, input, state, {}, { cmd: input, after: input });
+  }
+
+  /**
+   * What a copy of this tournament starts from (`createCopy`): the state without the lot seed
+   * and the details that are rules, not facts of one day. A tournament that does not load is
+   * no template.
+   */
+  templateSource(): { source: TemplateSource } | { refused: RoomResponse } {
+    if (!this.doc) return { refused: failure(404, "notFound", "no such tournament") };
+    if (this.broken) {
+      return {
+        refused: failure(409, "stateInvalid", "the stored tournament does not load", {
+          issues: this.broken,
+        }),
+      };
+    }
+    const { meta, state } = this.doc;
+    return {
+      source: {
+        tournamentId: meta.tournamentId,
+        state: withoutSeed(state),
+        venue: meta.venue,
+        hideRanking: meta.hideRanking ?? false,
+        fieldNoun: meta.fieldNoun ?? DEFAULT_FIELD_NOUN,
+        showExpectedTimes: meta.showExpectedTimes ?? true,
+      },
+    };
+  }
+
+  /**
+   * Creates the tournament as a copy of another one (`copyTournament`): built from the source
+   * with the organiser commands and validated like every write, then stored in one step. A copy
+   * that does not validate stores nothing, neither in D1 nor in the room.
+   */
+  async createCopy(actor: Actor, raw: unknown, source: TemplateSource): Promise<RoomResponse> {
+    if (actor.kind !== "admin") return failure(403, "forbidden", "only organisers create");
+    const parsed = copyInputSchema.safeParse(raw);
+    if (!parsed.success) return failure(400, "badRequest", z.prettifyError(parsed.error));
+    const input = parsed.data;
+    let state: TournamentState;
+    try {
+      state = copyTournament(source.state, {
+        startAt: copyStartAt(source.state, input.date),
+        teams: input.teams,
+      });
+    } catch (error) {
+      if (error instanceof CommandError) return failure(error.status, error.code, error.message);
+      throw error;
+    }
+    const shape = tournamentStateShape.safeParse(state);
+    if (!shape.success) return failure(422, "invalidState", z.prettifyError(shape.error));
+    const errors = validateTournament(state).filter((i) => i.severity === "error");
+    if (errors.length > 0) {
+      return failure(422, "invalidState", "the copy would be inconsistent", { issues: errors });
+    }
+    const details = {
+      hideRanking: source.hideRanking,
+      fieldNoun: source.fieldNoun,
+      showExpectedTimes: source.showExpectedTimes,
+    };
+    // The audit names the source; the copy itself is in the state of the first version.
+    const cmd = { ...input, venue: source.venue, copiedFrom: source.tournamentId };
+    return this.open(actor, { ...input, venue: source.venue }, state, details, {
+      cmd,
+      after: { ...cmd, ...details },
+      data: { slug: input.slug },
+    });
+  }
+
+  /** Writes the registry row and the first version. The caller validated `state`. */
+  private open(
+    actor: Actor,
+    input: {
+      tournamentId: string;
+      orgId: string;
+      slug: string;
+      name: string;
+      date: string;
+      venue?: string | null | undefined;
+    },
+    state: TournamentState,
+    details: Pick<RoomMeta, "hideRanking" | "fieldNoun" | "showExpectedTimes">,
+    event: { cmd: unknown; after: unknown; data?: Record<string, unknown> },
+  ): Promise<RoomResponse> {
     return this.ctx.blockConcurrencyWhile(async () => {
       if (this.doc) return failure(409, "exists", "the tournament exists");
-      const state: TournamentState = {
-        settings: input.settings,
-        teams: [],
-        stages: [],
-        groups: [],
-        matches: [],
-        overrides: [],
-      };
       try {
         await this.env.DB.prepare(
           `INSERT INTO tournaments (id, org_id, slug, name, starts_on, venue, visibility)
@@ -356,6 +467,7 @@ export class TournamentRoom extends DurableObject<Env> {
         visibility: "draft",
         createdAt: now,
         helperLinks: [],
+        ...details,
       };
       this.sql.exec(
         "INSERT INTO doc (id, version, meta, state, updated_at) VALUES (1, 0, ?, ?, ?)",
@@ -364,8 +476,13 @@ export class TournamentRoom extends DurableObject<Env> {
         now,
       );
       this.doc = { version: 0, meta, state, updatedAt: now };
-      const applied: Applied = { state, changed: true, after: input };
-      return this.commit(actor, "create", input, applied, meta);
+      const applied: Applied = {
+        state,
+        changed: true,
+        after: event.after,
+        ...(event.data === undefined ? {} : { data: event.data }),
+      };
+      return this.commit(actor, "create", event.cmd, applied, meta);
     });
   }
 
