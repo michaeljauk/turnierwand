@@ -8,6 +8,33 @@
 /** The height of one child in the fake layout (`offsetTop`). */
 export const FAKE_ROW_PX = 44;
 
+/** Where a scrolling node stands before the page scrolls it: a reset to 0 then shows in a test. */
+export const FAKE_SCROLL_START_PX = 120;
+
+/**
+ * A `ResizeObserver` that a test fires by hand: `resize()` runs the callback as the browser does
+ * when an observed node changes size, and not after `disconnect()`.
+ */
+export class FakeResizeObserver {
+  /** Every observer the page made, so a test can read them. */
+  static instances: FakeResizeObserver[] = [];
+  observed: FakeNode[] = [];
+  disconnected = false;
+  constructor(private readonly callback: () => void) {
+    FakeResizeObserver.instances.push(this);
+  }
+  observe(node: FakeNode): void {
+    this.observed.push(node);
+  }
+  disconnect(): void {
+    this.disconnected = true;
+    this.observed = [];
+  }
+  resize(): void {
+    if (this.observed.length > 0) this.callback();
+  }
+}
+
 export class FakeNode {
   children: FakeNode[] = [];
   parent: FakeNode | null = null;
@@ -229,7 +256,7 @@ export class FakeNode {
     FakeNode.scrolledNodes.push(this);
   }
   /** How far a scrolling node is scrolled. */
-  scrollTop = 0;
+  scrollTop = FAKE_SCROLL_START_PX;
   /** A layout of one character per pixel: a node is as tall as its text, so a longer text grows it. */
   get offsetHeight(): number {
     return this.textContent.length;

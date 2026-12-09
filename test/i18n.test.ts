@@ -40,6 +40,13 @@ describe("i18n", () => {
     for (const locale of LOCALES) expect(keys(messagesFor(locale)).sort()).toEqual(base);
   });
 
+  it("names the matches that stay put in the English move notes with 'including'", () => {
+    const { gapNote, timingNote } = messagesFor("en").ui.schedule;
+    expect(gapNote).toContain("including matches you do not move");
+    expect(timingNote).toContain("including matches you do not move");
+    expect(timingNote).toContain("number of {nouns} in this stage");
+  });
+
   it("has a text for every error code the server sends, in every language", () => {
     const codes = serverErrorCodes();
     // The extraction must find the codes; an empty list would pass anything.

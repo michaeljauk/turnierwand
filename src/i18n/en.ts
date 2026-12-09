@@ -518,9 +518,9 @@ export const en = {
       },
       swapInOrder: "Swap: the two matches trade places in the order",
       gapNote:
-        "Moving closes the gaps in this stage, also for matches you do not move. This cannot be undone.",
+        "Moving closes the gaps in this stage, including matches you do not move. This cannot be undone.",
       timingNote:
-        "Since the schedule was made, the match time, break or number of {nouns} of this stage has changed. Moving gives every match of this stage a time from the new setting, also matches you do not move. This cannot be undone.",
+        "Since the schedule was made, the match time, break or number of {nouns} in this stage has changed. Moving gives every match of this stage a time from the new setting, including matches you do not move. This cannot be undone.",
       pickSlot: "Choose a time to see what changes.",
       movedTo: "{match} plays {at}.",
       othersChangeOne: "1 more match gets a new time.",

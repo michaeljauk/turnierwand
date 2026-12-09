@@ -17,7 +17,9 @@ const context: PageContext = {
  * The move sheet of the organiser page, drawn by the real `openMoveSheet` with the real style
  * sheets: five teams on four tables, so each slot holds two matches and every move retimes most of
  * the plan. The script opens the sheet as a drop does, with a slot and the mode "insert" picked,
- * whose preview is long: a summary, a warning with six conflicts and seven changed matches. A
+ * whose preview is long: a summary, a warning with six conflicts and seven changed matches. The
+ * slot is the query parameter `to` (index in the stage, default the second to last, where the list
+ * cannot scroll any further); a middle slot checks that the list scrolls to the pick itself. A
  * confirm counts itself in `data-confirmed` on the page.
  */
 const DRAW_SHEET = `
@@ -52,6 +54,7 @@ const snap = {
   issues: [],
   conflicts: [],
 };
+const to = Number(new URLSearchParams(location.search).get("to") ?? 8);
 openMoveSheet({
   snap,
   stage,
@@ -60,7 +63,7 @@ openMoveSheet({
   onConfirm: () => {
     document.documentElement.dataset.confirmed = String(Number(document.documentElement.dataset.confirmed ?? 0) + 1);
   },
-  pick: { to: 8, mode: "insert" },
+  pick: { to, mode: "insert" },
 });
 document.documentElement.dataset.drawn = "yes";
 `;
