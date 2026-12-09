@@ -1687,16 +1687,17 @@ const rowAction = (matchId, commands) => () => {
 /**
  * The version of the state the organiser saw in a results row (`seenVersion`). It starts from the
  * version the row was drawn with, not from the version the page holds: the answer to a command of
- * another row can bring a newer state, and this row shows it only after that row's run ends.
+ * another row can bring a newer state, and this row shows it only after that row's run ends. Only
+ * a click on a button of the row asks, so the row is there. That newer state can lack the match
+ * (another device changed the plan): then the row's own version is the bound, and the room
+ * refuses a command for a match it does not hold.
  */
 function seenVersionOf(matchId) {
   const row = matchRow(matchId);
   const match = snap.matches.find((m) => m.id === matchId);
-  if (!row || !match) return snap.version;
-  const { over } = readRowInput(row, null);
   return seenVersion({
-    over,
-    state: inputValuesOf(match),
+    over: readRowInput(row, null).over,
+    state: match ? inputValuesOf(match) : {},
     version: Number(row.dataset.version),
   });
 }
