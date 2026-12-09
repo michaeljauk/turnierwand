@@ -509,7 +509,7 @@ export const de: Messages = {
       gapNote:
         "Beim Verschieben rücken die Spiele dieser Phase ohne Lücke zusammen, auch Spiele, die du nicht verschiebst. Das lässt sich nicht rückgängig machen.",
       timingNote:
-        "Spielzeit, Pause oder Anzahl der {nouns} dieser Phase wurden geändert, nachdem der Spielplan erstellt wurde. Beim Verschieben bekommen alle Spiele dieser Phase Zeiten nach der neuen Einstellung, auch Spiele, die du nicht verschiebst. Das lässt sich nicht rückgängig machen.",
+        "Seit der Spielplan erstellt wurde, hat sich in dieser Phase die Spielzeit, die Pause oder die Anzahl der {nouns} geändert. Beim Verschieben bekommen alle Spiele dieser Phase Zeiten nach der neuen Einstellung, auch Spiele, die du nicht verschiebst. Das lässt sich nicht rückgängig machen.",
       pickSlot: "Wähle eine Zeit, dann siehst du hier, was sich ändert.",
       movedTo: "{match} spielt {at}.",
       othersChangeOne: "1 weiteres Spiel bekommt eine neue Zeit.",

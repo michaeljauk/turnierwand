@@ -520,7 +520,7 @@ export const en = {
       gapNote:
         "Moving closes the gaps in this stage, also for matches you do not move. This cannot be undone.",
       timingNote:
-        "The match time, break or number of {nouns} of this stage were changed after the schedule was made. Moving gives every match of this stage a time from the new setting, also matches you do not move. This cannot be undone.",
+        "Since the schedule was made, the match time, break or number of {nouns} of this stage has changed. Moving gives every match of this stage a time from the new setting, also matches you do not move. This cannot be undone.",
       pickSlot: "Choose a time to see what changes.",
       movedTo: "{match} plays {at}.",
       othersChangeOne: "1 more match gets a new time.",

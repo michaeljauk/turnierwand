@@ -1096,6 +1096,7 @@ input[aria-invalid="true"] {
 
 /* Only the list scrolls, so its legend stays above it. */
 .move-slot-list {
+  position: relative;
   min-height: 6rem;
   margin-top: var(--s1);
   overflow-y: auto;
