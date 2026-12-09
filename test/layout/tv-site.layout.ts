@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { publicFile } from "./tv-site";
+import { publicFile } from "./site-server";
 
 const PUBLIC_DIR = join(import.meta.dirname, "../../public");
 
