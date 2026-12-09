@@ -43,6 +43,9 @@ import { createRenamer } from "./team-rename.js";
 import { bindTeamRow, showStoredTeam } from "./team-row.js";
 import { wireTemplateBox } from "./template-copy.js";
 import { toast } from "./toast.js";
+import { createMover } from "./match-move.js";
+import { placesOf, stageMatches, withOrder } from "./move-plan.js";
+import { openMoveSheet, placeWords } from "./move-sheet.js";
 import {
   FIELD_NOUNS,
   fieldLabel,
@@ -1072,30 +1075,41 @@ function renderSchedule() {
   // layout addresses the cells by position.
   const fieldHidden = !hasSeveralFields(snap.matches);
   const stages = [...snap.state.stages].sort((a, b) => a.order - b.order);
-  draft.order ??= {};
+  // Every move names the version this view shows (`moveMatch`).
+  const drawn = snap;
   for (const stage of stages) {
-    const matches = snap.matches.filter((m) => m.stageId === stage.id);
+    const matches = stageMatches(snap.matches, stage.id);
+    const order = matches.map((m) => m.id);
     const title = stage.kind === "group" ? t.common.groupStage : t.finals.stage;
-    const section = h("section", { class: "stage-block" });
-    parts.push(section);
-    const redraw = () => fill(section, stageContent());
-    const stageContent = () => {
-      const order = (draft.order[stage.id] ??= matches.map((m) => m.id));
-      const byId = new Map(matches.map((m) => [m.id, m]));
-      const conflicts = (snap.conflicts ?? []).filter((c) => byId.has(c.matchId));
-      const conflictIds = new Set(conflicts.map((c) => c.matchId));
-      const changed = order.some((id, i) => id !== matches[i]?.id);
-      return [
+    const conflicts = (snap.conflicts ?? []).filter((c) => order.includes(c.matchId));
+    const conflictIds = new Set(conflicts.map((c) => c.matchId));
+    // A drop changes this copy (`draggable`), then saves it at once.
+    const dropOrder = [...order];
+    const onDrop = (to) => () => {
+      const moved = matches.find((m) => m.id === dropOrder[to]);
+      const place = placesOf({ stage, start: matches[0].scheduledAt, count: order.length })[to];
+      void moveMatch({
+        stageId: stage.id,
+        before: order,
+        after: [...dropOrder],
+        version: drawn.version,
+        text: fmt(t.schedule.moved, {
+          match: fmt(t.common.matchNumber, { n: moved.number }),
+          at: placeWords(snap).at(place),
+        }),
+      });
+    };
+    parts.push(
+      h(
+        "section",
+        { class: "stage-block" },
         h("h3", { text: title }),
         stage.kind === "group"
           ? button(
               t.schedule.generate,
               async () => {
                 if (matches.length && !confirm(t.schedule.replaces)) return;
-                if (await send({ type: "generateGroupSchedule", stageId: stage.id })) {
-                  delete draft.order[stage.id];
-                  render();
-                }
+                if (await send({ type: "generateGroupSchedule", stageId: stage.id })) render();
               },
               "button ghost",
             )
@@ -1103,7 +1117,7 @@ function renderSchedule() {
         matches.length === 0
           ? h("p", { class: "muted", text: t.schedule.empty })
           : [
-              h("p", { class: "hint", text: t.schedule.dragHint }),
+              h("p", { class: "hint", text: t.schedule.moveHint }),
               h(
                 "div",
                 { class: "table-wrap" },
@@ -1127,59 +1141,61 @@ function renderSchedule() {
                       h("th", { scope: "col", text: t.schedule.home }),
                       h("th", { scope: "col", text: t.schedule.away }),
                       h("th", { scope: "col", text: t.schedule.result }),
-                      h("th", { scope: "col", class: "visually-hidden-text", text: t.common.up }),
+                      h("th", {
+                        scope: "col",
+                        class: "visually-hidden-text",
+                        text: t.schedule.move,
+                      }),
                     ),
                   ),
                   h(
                     "tbody",
                     {},
-                    order.map((id, i) => {
-                      const m = byId.get(id);
-                      if (!m) return null;
+                    matches.map((m, i) => {
                       const issues = issuesFor((x) => x.subject === m.id);
+                      const moveButton = h("button", {
+                        type: "button",
+                        class: "button ghost move-open",
+                        text: t.schedule.move,
+                        "aria-label": fmt(t.schedule.moveLabel, { n: m.number }),
+                        onClick: () =>
+                          openMoveSheet({
+                            snap: drawn,
+                            stage,
+                            match: m,
+                            returnFocus: () => focusMoveButton(m.id),
+                            onConfirm: ({ before, after, text }) =>
+                              moveMatch({
+                                stageId: stage.id,
+                                before,
+                                after,
+                                version: drawn.version,
+                                text,
+                              }),
+                          }),
+                      });
                       return draggable(
                         h(
                           "tr",
-                          { class: `sortable${conflictIds.has(m.id) ? " conflict" : ""}` },
+                          {
+                            class: `sortable${conflictIds.has(m.id) ? " conflict" : ""}`,
+                            "data-match": m.id,
+                          },
                           h("td", { text: m.number }),
-                          h("td", { text: changed ? "…" : timeOf(m.scheduledAt) }),
-                          h("td", { text: changed ? "…" : m.field, hidden: fieldHidden }),
+                          h("td", { text: timeOf(m.scheduledAt) }),
+                          h("td", { text: m.field, hidden: fieldHidden }),
                           h("td", {}, matchContext(snap, m), chipFor(m)),
                           h("td", { text: participantName(snap, m.home) }),
                           h("td", { text: participantName(snap, m.away) }),
                           h("td", {}, scoreText(m), issueList(issues)),
-                          h(
-                            "td",
-                            { class: "row-buttons" },
-                            moveButtons(
-                              order,
-                              i,
-                              redraw,
-                              fmt(t.common.matchNumber, { n: m.number }),
-                            ),
-                          ),
+                          h("td", { class: "row-buttons" }, moveButton),
                         ),
-                        order,
+                        dropOrder,
                         i,
-                        redraw,
+                        onDrop(i),
                       );
                     }),
                   ),
-                ),
-              ),
-              h(
-                "div",
-                { class: "form-actions" },
-                button(
-                  t.schedule.saveOrder,
-                  async () => {
-                    if (await send({ type: "reorderMatches", stageId: stage.id, order })) {
-                      delete draft.order[stage.id];
-                      render();
-                    }
-                  },
-                  "button",
-                  { disabled: !changed },
                 ),
               ),
               h("h4", { text: t.schedule.conflicts }),
@@ -1191,13 +1207,52 @@ function renderSchedule() {
                     conflicts.map((c) => h("li", { class: "warning", text: conflictText(c) })),
                   ),
             ],
-      ];
-    };
-    redraw();
+      ),
+    );
   }
   if (stages.length === 0) parts.push(h("p", { class: "muted", text: t.schedule.empty }));
   return h("div", {}, parts);
 }
+
+/** Draws the step again and keeps the focus on the move button of the row that had it. */
+function renderKeepingMoveFocus() {
+  const id = document.activeElement?.closest?.("tr")?.dataset?.match;
+  render();
+  if (id) focusMoveButton(id);
+}
+
+const focusMoveButton = (matchId) => matchRow(matchId)?.querySelector(".move-open")?.focus();
+
+/**
+ * The snapshot a move shows before the room answers, and the one it was drawn from. A refused or
+ * lost write brings back the drawn one, unless a newer state arrived in the meantime.
+ */
+let moveShown = null;
+let moveDrawn = null;
+
+/** Moves a match: the schedule shows it at once, a toast offers the undo, a refusal rolls back. */
+const moveMatch = createMover({
+  write: async (command, options) => {
+    const answer = await send(command, options);
+    if (answer) renderKeepingMoveFocus();
+    return answer;
+  },
+  showPlan: ({ stageId, order }) => {
+    const stage = snap.stages.find((s) => s.id === stageId);
+    moveDrawn = snap;
+    moveShown = withOrder(snap, { stage, order });
+    snap = moveShown;
+    renderKeepingMoveFocus();
+  },
+  showRoom: () => {
+    if (snap === moveShown) snap = moveDrawn;
+    moveShown = null;
+    moveDrawn = null;
+    renderKeepingMoveFocus();
+  },
+  toast,
+  texts: { undo: t.schedule.undo, undone: t.schedule.undone },
+});
 
 // ---------------------------------------------------------------------------------------------
 // Step: finals
@@ -2269,9 +2324,7 @@ onLeave(() => window.removeEventListener("popstate", onPopState));
 function showLiveChange() {
   if (step === "teams") syncTeamRows();
   // Do not redraw a form the organiser is typing in; the next save uses the new version.
-  if (!FORM_STEPS.has(step) && !(step === "schedule" && Object.keys(draft.order ?? {}).length)) {
-    redrawKeepingInput();
-  }
+  if (!FORM_STEPS.has(step)) redrawKeepingInput();
 }
 
 /** A link of the overview, named across a redraw by its step, its match and its place. */

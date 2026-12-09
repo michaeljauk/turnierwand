@@ -1045,6 +1045,143 @@ input[aria-invalid="true"] {
   min-height: 6rem;
 }
 
+/* The sheet that moves a match: a dialog in the middle of a wide screen, a sheet from the bottom on
+   a phone. The slot list scrolls; the choice, the preview and the buttons stay in view below it. */
+.move-sheet {
+  width: min(600px, calc(100vw - 2 * var(--s4)));
+  max-height: min(88vh, 900px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 12px 40px rgb(18 26 44 / 0.24);
+}
+
+.move-sheet[open] {
+  display: flex;
+}
+
+.move-sheet::backdrop {
+  background: rgb(18 26 44 / 0.35);
+}
+
+.move-sheet form {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  padding: var(--s4) var(--s5) var(--s4);
+}
+
+.move-sheet h2 {
+  margin: 0 0 var(--s1);
+}
+
+.move-sheet .muted {
+  margin: 0 0 var(--s3);
+}
+
+.move-slots {
+  flex: 1 1 auto;
+  min-height: 8rem;
+  overflow-y: auto;
+  margin: 0 0 var(--s3);
+  padding: var(--s1) var(--s2);
+}
+
+.move-slot {
+  display: grid;
+  grid-template-columns: 22px 6.5em minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s3);
+  min-height: 44px;
+  padding: var(--s1) var(--s2);
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+
+.move-slot:has(input:checked) {
+  background: var(--primary-soft);
+}
+
+.move-slot.own {
+  color: var(--ink-2);
+  cursor: default;
+}
+
+.move-slot-when {
+  font-family: var(--font-num);
+  font-weight: var(--num-weight);
+  font-size: 1.1rem;
+  white-space: nowrap;
+}
+
+.move-slot-status {
+  color: var(--ink-2);
+}
+
+.move-foot {
+  flex: 0 0 auto;
+}
+
+.move-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  margin-bottom: var(--s3);
+  padding: var(--s2) var(--s3);
+}
+
+.move-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.move-summary {
+  margin: 0 0 var(--s2);
+  font-weight: 700;
+}
+
+.move-changes {
+  max-height: 7.5rem;
+  overflow-y: auto;
+  margin: 0 0 var(--s2);
+  padding-left: var(--s5);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.move-changes li.moved {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.move-changes:empty {
+  display: none;
+}
+
+@media (width <= 600px) {
+  .move-sheet {
+    width: 100%;
+    max-width: 100%;
+    max-height: 90vh;
+    margin: auto 0 0;
+    border-radius: var(--radius-l) var(--radius-l) 0 0;
+  }
+
+  .move-sheet form {
+    padding: var(--s4) var(--s4) max(var(--s4), env(safe-area-inset-bottom));
+  }
+
+  .move-slot {
+    grid-template-columns: 22px 5.2em minmax(0, 1fr);
+  }
+}
+
 /* Toast: one short message at the bottom, with an optional action (undo). */
 .toast-region {
   position: fixed;

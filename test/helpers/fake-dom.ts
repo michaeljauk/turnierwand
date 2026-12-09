@@ -71,6 +71,12 @@ export class FakeNode {
   contains(node: FakeNode | null): boolean {
     return node !== null && (node === this || this.children.some((child) => child.contains(node)));
   }
+  /** Takes the node out of its parent, as `Element.remove`. */
+  remove(): void {
+    const siblings = this.parent?.children;
+    if (siblings) siblings.splice(siblings.indexOf(this), 1);
+    this.parent = null;
+  }
   replaceWith(node: FakeNode): void {
     const siblings = this.parent?.children;
     if (!siblings) return;
@@ -87,7 +93,14 @@ export class FakeNode {
     else delete this.attrs.disabled;
   }
   get classList() {
-    return { contains: (name: string) => this.classes().includes(name) };
+    const set = (names: string[]) => {
+      this.attrs.class = names.join(" ");
+    };
+    return {
+      contains: (name: string) => this.classes().includes(name),
+      add: (name: string) => set([...this.classes().filter((c) => c !== name), name]),
+      remove: (name: string) => set(this.classes().filter((c) => c !== name)),
+    };
   }
   classes(): string[] {
     return (this.attrs.class ?? "").split(" ").filter(Boolean);
