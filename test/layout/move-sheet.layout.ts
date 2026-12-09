@@ -61,11 +61,22 @@ const PHONE_WIDTH_PX = 360;
 /** The index of a slot in the middle of the list, where the list can still scroll past it. */
 const MIDDLE_SLOT = 4;
 
-/** `to` is the picked slot; without it the site picks the second to last. */
-async function openSheet(viewport: { width: number; height: number }, to?: number): Promise<Page> {
+/**
+ * `to` is the picked slot; without it the site picks the second to last. `beforeLoad` runs on the
+ * page before it loads, for example to hold back a request.
+ */
+async function openSheet(
+  viewport: { width: number; height: number },
+  to?: number,
+  beforeLoad?: (page: Page) => Promise<void>,
+): Promise<Page> {
   if (!browser || !site) throw new Error("The browser did not start.");
   const page = await (await browser.newContext({ viewport })).newPage();
-  await page.goto(`${site.origin}${MOVE_SHEET_PATH}${to === undefined ? "" : `?to=${to}`}`);
+  await beforeLoad?.(page);
+  // Not "load": a held font file delays that event, and the test needs the open sheet before it.
+  await page.goto(`${site.origin}${MOVE_SHEET_PATH}${to === undefined ? "" : `?to=${to}`}`, {
+    waitUntil: "domcontentloaded",
+  });
   // The open modal sheet makes the page behind it inert, so wait for the mark, not for a visible page.
   await page.waitForSelector("html[data-drawn=yes]", { state: "attached" });
   return page;
@@ -144,6 +155,20 @@ describe.each(VIEWPORTS)("move sheet with a long preview at $width px", (viewpor
     expect(await paddingIsBlock()).toBeGreaterThan(atOpen);
   });
 
+  it("keeps the scroll padding as tall as the confirm block when only its padding changes", async () => {
+    const page = await openSheet(viewport);
+    await page.evaluate("document.fonts.ready");
+    await page.evaluate(`(() => {
+      document.querySelector(".move-confirm").style.paddingBottom = "60px";
+      return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    })()`);
+    const { block, padding } = await page.evaluate<{ block: number; padding: number }>(`(() => ({
+      block: document.querySelector(".move-confirm").offsetHeight,
+      padding: parseFloat(getComputedStyle(document.querySelector(".move-sheet form")).scrollPaddingBottom),
+    }))()`);
+    expect(Math.abs(block - padding)).toBeLessThanOrEqual(1);
+  });
+
   it("still picks with the arrow keys and Space in both radio groups after a drop", async () => {
     const page = await openSheet(viewport);
     const checked = (group: "mode" | "slot") =>
@@ -183,6 +208,49 @@ describe.each(VIEWPORTS)("move sheet with a long preview at $width px", (viewpor
     expect(confirm.y + confirm.height).toBeLessThanOrEqual(sheet.y + sheet.height + 0.5);
     expect(sheet.y).toBeGreaterThanOrEqual(-0.5);
     expect(sheet.y + sheet.height).toBeLessThanOrEqual(viewport.height + 0.5);
+  });
+});
+
+/**
+ * A width where the bold font changes the height of the block: measured in Chrome, the block is
+ * 195 px high in the fallback face and 172 px with Barlow 600. At other widths both faces wrap the
+ * summary the same way. If a newer Chrome wraps it differently here, the test says so.
+ */
+const FONT_SWAP_VIEWPORT = { width: 600, height: 600 };
+
+describe("move sheet while the bold font is still loading", () => {
+  // The summary is bold. Until its font arrives the browser sets it in a fallback face, so the block
+  // changes its height after the sheet is open and without a pick. The font file is held back
+  // here, so the load happens after the open, as on a first visit.
+  // https://developer.mozilla.org/en-US/docs/Web/API/CSS_Font_Loading_API
+  it("keeps the scroll padding as tall as the confirm block when the font arrives after the open", async () => {
+    let releaseFont: () => void = () => {};
+    const fontHeld = new Promise<void>((resolve) => (releaseFont = resolve));
+    const page = await openSheet(FONT_SWAP_VIEWPORT, undefined, async (target) => {
+      await target.route("**/barlow-latin-600-normal.woff2", async (route) => {
+        await fontHeld;
+        await route.continue();
+      });
+    });
+    const heights = () =>
+      page.evaluate<{ block: number; padding: number }>(`(() => {
+        const form = document.querySelector(".move-sheet form");
+        return {
+          block: document.querySelector(".move-confirm").offsetHeight,
+          padding: parseFloat(getComputedStyle(form).scrollPaddingBottom),
+        };
+      })()`);
+    const before = await heights();
+    expect(Math.abs(before.block - before.padding)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate("document.fonts.check('600 16px Barlow')")).toBe(false);
+    releaseFont();
+    await page.waitForFunction("document.fonts.check('600 16px Barlow')");
+    await page.evaluate(
+      "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))",
+    );
+    const after = await heights();
+    expect(after.block).not.toBe(before.block);
+    expect(Math.abs(after.block - after.padding)).toBeLessThanOrEqual(1);
   });
 });
 

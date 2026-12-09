@@ -3810,6 +3810,25 @@ describe("schedule step: moving a match", () => {
       expect(FakeResizeObserver.instances.map((o) => o.disconnected)).toEqual([true]);
     });
 
+    it("watches the confirm block of a sheet opened by the row button, and stops when it closes", async () => {
+      const page = await openAdmin(gaps());
+      FakeResizeObserver.instances = [];
+      const dialog = await openSheet(page, 8);
+      const form = dialog.find((n) => n.tag === "form")[0]!;
+      const block = dialog.find((n) => n.classes().includes("move-confirm"))[0]!;
+      const summaryText = dialog.find((n) => n.classes().includes("move-summary"))[0]!;
+      const [observer] = FakeResizeObserver.instances;
+      expect(FakeResizeObserver.instances).toHaveLength(1);
+      expect(observer?.observed).toEqual([block]);
+      expect(observer?.boxes).toEqual(["border-box"]);
+      const before = block.offsetHeight;
+      summaryText.textContent = `${summaryText.textContent} ${"x".repeat(60)}`;
+      observer?.resize();
+      expect(form.styleProperties["scroll-padding-bottom"]).toBe(`${before + 61}px`);
+      await dialog.find((n) => n.tag === "button" && n.text() === "Abbrechen")[0]?.fire("click");
+      expect(observer?.disconnected).toBe(true);
+    });
+
     it("does not save on Enter in a radio button, only on the Verschieben button", async () => {
       const page = await openAdmin(gaps());
       await drag(page, 7, 1);
