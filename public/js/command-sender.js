@@ -11,6 +11,7 @@ import { adoptAnswer } from "./adopt-answer.js";
  *   quiet?: boolean,
  *   reload?: boolean,
  *   expectedVersion?: number,
+ *   onStatus?: (status: number) => void,
  * }} SendOptions
  */
 
@@ -54,7 +55,9 @@ export function createSender({
    * `options.expectedVersion` replaces the current version: for a command that undoes an earlier
    * one, and for a command of a results row that builds on an older state (`planSend`).
    * After a conflict (`CONFLICTS`) it takes the state the answer carries and calls `showConflict`
-   * with the refused command, so the page can keep what the organiser typed.
+   * with the refused command, so the page can keep what the organiser typed. `options.onStatus`
+   * hears the HTTP status of the answer (0 for none) before anything else happens with it, so a
+   * results row can tell whether the room took its command (`undoNamedAfter`).
    *
    * @param {object} command
    * @param {SendOptions} [options]
@@ -63,6 +66,7 @@ export function createSender({
   return async function send(command, options = {}) {
     const sentVersion = options.expectedVersion ?? getSnap().version;
     const res = await post({ ...command, expectedVersion: sentVersion });
+    options.onStatus?.(res.status);
     if (res.status === 200 && res.body) {
       const kept = options.reload === false ? adoptAnswer(getSnap(), res.body, sentVersion) : null;
       if (kept) setSnap(kept.snap);

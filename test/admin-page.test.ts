@@ -1806,6 +1806,27 @@ describe("Abpfiff of a results row with a typed score", () => {
       return [saved, undone, again, stale, later].map(({ status, code }) => [status, code ?? null]);
     }
 
+    /**
+     * Two scores and an undo that names the second (the room takes it back), then the same undo
+     * again, as a retap after a lost answer: the room refuses it as stale and does not take back
+     * the first score. Then a helper's goal and the same undo once more: refused, the goal stays.
+     */
+    async function retapSequence(room: ResultRoom, { a }: Pair) {
+      const score = async (n: number) =>
+        room.answer({ ...CORRECTIONS.setScore(a, n), expectedVersion: await room.version() });
+      const first = await score(3);
+      const second = await score(4);
+      const undo = () => room.answer({ type: "undo", matchId: a, entryVersion: second.version });
+      const undone = await undo();
+      const retap = await undo();
+      await room.helperGoal(a);
+      const afterGoal = await undo();
+      return [first, second, undone, retap, afterGoal].map(({ status, code }) => [
+        status,
+        code ?? null,
+      ]);
+    }
+
     function testRoom(kind: Correction): ResultRoom {
       const match = (number: number) =>
         kind === "setScore"
@@ -1883,6 +1904,19 @@ describe("Abpfiff of a results row with a typed score", () => {
         [200, null],
       ]);
       expect(await undoSequence(testRoom("setScore"), { a: "m1", b: "m2" })).toEqual(expected);
+    });
+
+    it("refuses an undo that names an entry the room already took back, also after a goal", async () => {
+      const real = await realRoom("setScore", "retap");
+      const expected = await retapSequence(real.room, real.pair);
+      expect(expected).toEqual([
+        [200, null],
+        [200, null],
+        [200, null],
+        [409, "undoStale"],
+        [409, "undoStale"],
+      ]);
+      expect(await retapSequence(testRoom("setScore"), { a: "m1", b: "m2" })).toEqual(expected);
     });
   });
 });
@@ -2373,14 +2407,143 @@ describe("a results row against the real room behind the Worker", () => {
       // After a conflict or a live redraw the row shows the goal; else it still shows 2:1.
       const drawn = answer === "409" || liveDuring;
       expect(p.shown()).toEqual(["2", drawn ? "2" : "1"]);
-      // A second Rückgängig takes back the goal only when the row showed it before the tap.
+      // A second Rückgängig takes back the goal only after the conflict notice. After an answer
+      // that does not tell what the room did, it names the entry of the first tap again, so the
+      // room refuses it also when a live redraw drew the goal.
       p.hooks.before = p.hooks.after = p.hooks.fail = null;
       p.notices.length = 0;
       await p.click("Rückgängig");
-      expect(await p.score()).toEqual({ home: 2, away: drawn ? 1 : 2 });
-      expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(!drawn);
+      const conflictFirst = answer === "409";
+      expect(p.sent.filter((c) => c.type === "undo").map((c) => c.entryVersion)).toEqual([
+        saved,
+        conflictFirst ? p.v0 + 2 : saved,
+      ]);
+      expect(await p.score()).toEqual({ home: 2, away: conflictFirst ? 1 : 2 });
+      expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(!conflictFirst);
     },
   );
+  /**
+   * How a first Rückgängig ends without an answer that tells what the room did: a 400 from the
+   * network, a request lost before the room, or an answer lost after the room took the undo or
+   * after it refused it (a helper's goal reached the room just before the undo).
+   */
+  type Retap = "400" | "network" | "lost, taken" | "lost, not taken";
+  /** Each ending, without and with a live redraw that draws a helper's goal during the wait. */
+  const RETAP_MATRIX = (["400", "network", "lost, taken", "lost, not taken"] as Retap[]).flatMap(
+    (ending) => [
+      [ending, false],
+      [ending, true],
+    ],
+  ) as [Retap, boolean][];
+
+  /**
+   * The organiser saved 2:1 and the row shows it, then taps Rückgängig, and the undo ends as
+   * `ending` says. With `drawnGoal`, a helper's away goal is drawn by a live redraw while the
+   * undo waits: before the room gets the undo, or for "lost, taken" after the room took it. In
+   * "lost, not taken" the goal always reaches the room before the undo, and the room refuses the
+   * undo as stale; without `drawnGoal` it is not drawn.
+   */
+  async function failFirstUndo(ending: Retap, drawnGoal: boolean) {
+    const p = await openReal();
+    p.type("2", "1");
+    await p.click("Ergebnis setzen");
+    expect(await p.score()).toEqual({ home: 2, away: 1 });
+    const saved = p.v0 + 1;
+    let undos = 0;
+    p.hooks.fail = (command) => {
+      if (command.type !== "undo" || undos > 0) return null;
+      if (ending === "400") return "400";
+      return ending === "network" ? "before" : "after";
+    };
+    p.hooks.before = async (command) => {
+      if (command.type !== "undo" || ++undos !== 1) return;
+      if (ending === "lost, not taken" || (drawnGoal && ending !== "lost, taken")) {
+        await p.helperGoal("away");
+      }
+      if (drawnGoal && ending !== "lost, taken") await p.liveUpdate();
+    };
+    p.hooks.after = async (command) => {
+      if (command.type !== "undo" || undos !== 1 || ending !== "lost, taken" || !drawnGoal) return;
+      await p.helperGoal("away");
+      await p.liveUpdate();
+    };
+    p.notices.length = 0;
+    await p.click("Rückgängig");
+    expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(false);
+    expect(p.notice()).not.toBe("Gespeichert.");
+    p.hooks.before = p.hooks.after = p.hooks.fail = null;
+    return { p, saved };
+  }
+
+  it.each(RETAP_MATRIX)(
+    "a retap of Rückgängig after a first undo that ended with %s names the entry of the first tap (helper goal drawn during the wait: %s)",
+    async (ending, drawnGoal) => {
+      const { p, saved } = await failFirstUndo(ending, drawnGoal);
+      const taken = ending === "lost, taken";
+      const goal = drawnGoal || ending === "lost, not taken" ? 1 : 0;
+      const roomAfterFirst = taken ? { home: 0, away: goal } : { home: 2, away: 1 + goal };
+      expect(await p.score()).toEqual(roomAfterFirst);
+      // The row shows the goal only when a live redraw drew it.
+      const drawnFirst = drawnGoal ? roomAfterFirst : { home: 2, away: 1 };
+      expect(p.shown()).toEqual([String(drawnFirst.home), String(drawnFirst.away)]);
+      p.notices.length = 0;
+      await p.click("Rückgängig");
+      expect(p.sent.filter((c) => c.type === "undo").map((c) => c.entryVersion)).toEqual([
+        saved,
+        saved,
+      ]);
+      // The room takes back the saved 2:1 only when it is still the newest entry and nothing
+      // changed the match since: no goal came and the first undo did not reach the room.
+      const takesSaved = goal === 0 && !taken;
+      const end = takesSaved ? { home: 0, away: 0 } : roomAfterFirst;
+      expect(await p.score()).toEqual(end);
+      expect(await p.status()).toBe("live");
+      expect(p.shown()).toEqual([String(end.home), String(end.away)]);
+      expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(!takesSaved);
+      if (takesSaved) expect(p.notice()).toBe("Gespeichert.");
+      if (goal === 0) return;
+      // After the conflict notice the row forgot the failed undo: the next tap takes back the
+      // goal the row shows, with no second conflict.
+      p.notices.length = 0;
+      await p.click("Rückgängig");
+      expect(await p.score()).toEqual({ ...end, away: end.away - 1 });
+      expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(false);
+      expect(p.notice()).toBe("Gespeichert.");
+    },
+  );
+
+  it("forgets a failed undo after the retap's 200: the next Rückgängig names what the row shows", async () => {
+    const { p, saved } = await failFirstUndo("network", false);
+    await p.click("Rückgängig");
+    expect(await p.score()).toEqual({ home: 0, away: 0 });
+    p.notices.length = 0;
+    // The newest entry left is the helper's Anpfiff, and the row shows the live match.
+    await p.click("Rückgängig");
+    expect(p.sent.filter((c) => c.type === "undo").map((c) => c.entryVersion)).toEqual([
+      saved,
+      saved,
+      saved + 1,
+    ]);
+    expect(await p.status()).toBe("scheduled");
+    expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(false);
+  });
+
+  it("forgets a failed undo when another command of the row goes out", async () => {
+    const { p, saved } = await failFirstUndo("network", true);
+    expect(p.shown()).toEqual(["2", "2"]);
+    p.type("3");
+    await p.click("Ergebnis setzen");
+    expect(await p.score()).toEqual({ home: 3, away: 2 });
+    p.notices.length = 0;
+    await p.click("Rückgängig");
+    expect(p.sent.filter((c) => c.type === "undo").map((c) => c.entryVersion)).toEqual([
+      saved,
+      saved + 2,
+    ]);
+    expect(await p.score()).toEqual({ home: 2, away: 2 });
+    expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(false);
+    expect(p.notice()).toBe("Gespeichert.");
+  });
 });
 
 describe("two results rows against the real room behind the Worker, in random order", () => {
