@@ -292,9 +292,8 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
           h("legend", { text: t.schedule.modesLegend }),
           modeRadios,
         ),
-        preview,
-        conflictList,
-        changeList,
+        // What the pick changes scrolls on its own, so the slots and the buttons stay in view.
+        h("div", { class: "move-details" }, preview, conflictList, changeList),
         h(
           "div",
           { class: "form-actions" },
