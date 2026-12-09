@@ -233,7 +233,7 @@ describe("readiness section of the overview", () => {
 
     const helpers = line(root, "helpers");
     expect(helpers.querySelector(".readiness-problem")?.text()).toContain(
-      "Weniger aktive Helferlinks als Felder (1 von 2). Lege einen Link pro Feld an.",
+      "Weniger aktive Links als Felder (1 von 2). Lege einen Link pro Feld an.",
     );
     expect(fixOf(helpers).attrs["data-step"]).toBe("helpers");
     await fixOf(helpers).fire("click");

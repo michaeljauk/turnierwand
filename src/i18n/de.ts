@@ -357,7 +357,7 @@ export const de: Messages = {
       open: "Offen: {n}",
       names: {
         signIns: "Zweite Anmeldung",
-        helpers: "Helferlinks",
+        helpers: "Helferlink",
         public: "Öffentlich",
         schedule: "Spielplan ohne Probleme",
         start: "Startzeit",
@@ -367,7 +367,7 @@ export const de: Messages = {
       signInsFix: "Zweiten Passkey anlegen",
       helpersOneField: "Noch kein Helferlink. Ohne Link trägst nur du Ergebnisse ein.",
       helpersFields:
-        "Weniger aktive Helferlinks als {nouns} ({links} von {fields}). Lege einen Link pro {noun} an.",
+        "Weniger aktive Links als {nouns} ({links} von {fields}). Lege einen Link pro {noun} an.",
       helpersFix: "Helferlink erstellen",
       draft: "Noch ein Entwurf: Eltern sehen den Plan erst nach dem Veröffentlichen.",
       broken: "Die öffentliche Seite kann den Plan gerade nicht zeigen.",

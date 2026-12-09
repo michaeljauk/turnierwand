@@ -373,7 +373,7 @@ export const en = {
       open: "Open: {n}",
       names: {
         signIns: "Second sign-in",
-        helpers: "Helper links",
+        helpers: "Helper link",
         public: "Public",
         schedule: "Schedule without problems",
         start: "Start time",
@@ -383,7 +383,7 @@ export const en = {
       signInsFix: "Add a second passkey",
       helpersOneField: "No helper link yet. Without one, only you can enter results.",
       helpersFields:
-        "Fewer active helper links than {nouns} ({links} of {fields}). Create one link per {noun}.",
+        "Fewer active links than {nouns} ({links} of {fields}). Create one link per {noun}.",
       helpersFix: "Create a helper link",
       draft: "Still a draft: parents see the plan only after you publish it.",
       broken: "The public page cannot show the plan right now.",
