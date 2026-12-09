@@ -4,6 +4,7 @@
 /**
  * @typedef {{
  *   getAttribute(name: string): string | null,
+ *   setAttribute(name: string, value: string): void,
  *   textContent: string | null,
  *   focus(): void,
  * }} Control An input or a button of a row; the page passes DOM elements.
@@ -72,14 +73,23 @@ export const freshRowOf = (row) => ({
 });
 
 /**
- * Gives a fresh row back what `keepRowInput` decided to keep: typed values and focus.
+ * Gives a fresh row back what `keepRowInput` decided to keep: typed values and focus. With
+ * `shown`, each input counts as drawn with its value from `shown` (its `value` attribute, which
+ * `readRowInput` reads as `defaultValue`) and shows it unless a value was typed.
  *
  * @param {Row} row
- * @param {{ typed: Record<string, string>, focus: string | null }} kept
+ * @param {{
+ *   typed: Record<string, string>,
+ *   shown?: Record<string, string>,
+ *   focus: string | null,
+ * }} kept
  */
-export function writeRowInput(row, { typed, focus }) {
+export function writeRowInput(row, { typed, shown, focus }) {
   for (const field of inputsOf(row)) {
-    const value = typed[controlId(field)];
+    const name = controlId(field);
+    const drawn = shown?.[name];
+    if (drawn !== undefined) field.setAttribute("value", drawn);
+    const value = typed[name] ?? drawn;
     if (value !== undefined) field.value = value;
   }
   controlsOf(row)

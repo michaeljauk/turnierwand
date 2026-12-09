@@ -7,7 +7,7 @@ import { messagesFor, uiCatalogJson } from "../src/i18n";
 import { PARTICIPANT_COMMANDS, UNDOABLE, resultCommandSchema } from "../src/room/commands";
 import { OPEN_STEP_EVENT } from "../public/js/detail/structure.js";
 import { needsWinner } from "../public/js/match-rules.js";
-import { command, signInAs, setUpCup } from "./helpers/api";
+import { call, command, signInAs, setUpCup } from "./helpers/api";
 import { adminState, helperCommand, levelKnockout, playGroups } from "./helpers/cup";
 import { FakeDocument, FakeNode } from "./helpers/fake-dom";
 
@@ -1651,6 +1651,20 @@ describe("Abpfiff of a results row with a typed score", () => {
       },
     );
 
+    it("keeps a queued half that the organiser set back to the drawn value after a conflict", async () => {
+      // Drawn 1:1. The first save sends 2:0, the queued score 4:1: its away 1 equals the drawn
+      // value, but it is a change against the organiser's own save.
+      const page = await openResults();
+      type(page, "2", "0");
+      const second = clickDuringWait(page, "4", "1");
+      remoteAfterFirst(page, () => page.room.helperGoal("m1", "home"));
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      await second.click;
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 3, away: 0 } });
+      expect(page.notice()).toContain(CONFLICT);
+      expect(shown(page)).toEqual(["4", "1"]);
+    });
+
     it("resets a score typed and not clicked during the wait when a helper's goal comes in", async () => {
       const page = await openResults();
       type(page, "2", "1");
@@ -1840,4 +1854,240 @@ describe("Abpfiff of a results row with a typed score", () => {
       expect(await undoSequence(testRoom("setScore"), { a: "m1", b: "m2" })).toEqual(expected);
     });
   });
+});
+
+describe("a results row against the real room behind the Worker", () => {
+  type Hook = ((command: Sent) => Promise<void> | void) | null;
+  type Failure = "before" | "after" | null;
+  const CONFLICT = "Jemand hat das Turnier inzwischen geändert.";
+
+  /**
+   * The organiser page on a cup with two live group matches in a room behind the real Worker,
+   * with the network in the test's hands. `before` runs while a command is on its way, before the
+   * room takes it; `after` runs after the room answered and before the page reads the answer.
+   * `fail` drops a command's request (`before`) or its answer (`after`) as a lost connection.
+   */
+  async function openReal() {
+    // A module reset loads the Worker again and drops every room made before it: reset first.
+    vi.resetModules();
+    const slug = `row-${Math.random().toString(36).slice(2, 8)}`;
+    const { cookie } = await signInAs();
+    const { token } = await setUpCup(cookie, slug);
+    const groups = (await adminState(cookie, slug)).state.matches.filter(
+      (m) => m.stageId === "groups",
+    );
+    const matchId = groups[0]!.id;
+    expect((await helperCommand(token, { type: "startMatch", matchId })).status).toBe(200);
+    const snapshot = await adminState(cookie, slug);
+    const hooks: { before: Hook; after: Hook; fail: ((command: Sent) => Failure) | null } = {
+      before: null,
+      after: null,
+      fail: null,
+    };
+    const sent: (Sent & { expectedVersion?: number })[] = [];
+    vi.stubGlobal("fetch", async (path: string, init: { method?: string; body?: string }) => {
+      const isCommand = path.split("?")[0]!.endsWith("/commands");
+      const sentCommand = isCommand ? (JSON.parse(init.body ?? "{}") as Sent) : null;
+      const failure = sentCommand ? (hooks.fail?.(sentCommand) ?? null) : null;
+      if (sentCommand) {
+        sent.push(sentCommand);
+        await hooks.before?.(sentCommand);
+        if (failure === "before") throw new Error("offline");
+      }
+      const res = await call(path, {
+        cookie,
+        method: init?.method,
+        ...(init?.body === undefined ? {} : { body: init.body }),
+      });
+      if (!sentCommand) return res;
+      const text = await res.text();
+      await hooks.after?.(sentCommand);
+      if (failure === "after") throw new Error("offline");
+      return { status: res.status, json: async () => JSON.parse(text) };
+    });
+    const page = new FakeDocument({
+      ui: { locale: "de", ui: JSON.parse(uiCatalogJson("de")) },
+      data: {
+        "turnierwand-snapshot": snapshot,
+        "turnierwand-page": { slug, role: "admin" },
+      },
+    });
+    vi.stubGlobal("Node", FakeNode);
+    vi.stubGlobal("FormData", FakeFormData);
+    vi.stubGlobal("location", { pathname: `/admin/t/${slug}`, search: "?step=results" });
+    vi.stubGlobal("history", { pushState: () => {} });
+    vi.stubGlobal("window", { addEventListener: () => {} });
+    vi.stubGlobal("confirm", () => true);
+    vi.stubGlobal("document", page);
+    await import("../public/js/admin.js");
+    const step = page.slot("step");
+    const row = () => step.find((n) => n.tag === "tr" && n.attrs["data-match"] === matchId)[0]!;
+    const inputOf = (name: string) => row().find((n) => n.attrs.name === name)[0]!;
+    const room = async () =>
+      (await adminState(cookie, slug)).state.matches.find((m) => m.id === matchId);
+    return {
+      v0: snapshot.version,
+      hooks,
+      sent,
+      type: (home: string, away?: string) => {
+        inputOf("s-home").value = home;
+        if (away !== undefined) inputOf("s-away").value = away;
+      },
+      click: (label: string) =>
+        row()
+          .find((n) => n.tag === "button" && n.text() === label)[0]!
+          .fire("click"),
+      shown: () => [inputOf("s-home").value, inputOf("s-away").value],
+      notice: () => page.slot("notice").text(),
+      helperGoal: async (side: "home" | "away") =>
+        expect((await helperCommand(token, { type: "goal", matchId, side, delta: 1 })).status).toBe(
+          200,
+        ),
+      /** The page draws the room's state from the live connection. */
+      liveUpdate: async () => live.onSnapshot?.(await adminState(cookie, slug)),
+      score: async () => (await room())?.score,
+      status: async () => (await room())?.status,
+    };
+  }
+
+  /** Runs `fn` once, for the first command of the row. */
+  const first = (fn: (command: Sent) => Promise<void> | void): Hook => {
+    let done = false;
+    return async (command) => {
+      if (done) return;
+      done = true;
+      await fn(command);
+    };
+  };
+
+  type Ending = "200" | "409" | "400" | "network";
+  it.each([
+    ["200: the room takes it, and refuses the score queued behind it", "200", { home: 2, away: 1 }],
+    ["409: the room refuses it as a conflict", "409", { home: 0, away: 1 }],
+    ["400: the room refuses it as invalid", "400", { home: 0, away: 1 }],
+    ["network error: it gets no answer", "network", { home: 0, away: 1 }],
+  ] as [string, Ending, Score][])(
+    "keeps a helper's goal drawn during the wait when the first command ends with %s",
+    async (_, ending, afterChain) => {
+      const p = await openReal();
+      // The organiser types the home half only: the away half stays as drawn.
+      p.type(ending === "400" ? "100" : "2");
+      let queued: Promise<void> | undefined;
+      const remote = async () => {
+        await p.helperGoal("away");
+        await p.liveUpdate();
+      };
+      p.hooks.before = first(async () => {
+        p.type("3");
+        queued = p.click("Ergebnis setzen");
+        if (ending !== "200") await remote();
+      });
+      if (ending === "200") p.hooks.after = first(remote);
+      let failed = false;
+      if (ending === "network") {
+        p.hooks.fail = () => {
+          if (failed) return null;
+          failed = true;
+          return "before";
+        };
+      }
+      await p.click("Ergebnis setzen");
+      await queued;
+      expect(await p.score()).toEqual(afterChain);
+      if (ending === "200" || ending === "409") expect(p.notice()).toContain(CONFLICT);
+      expect(p.shown()).toEqual(["3", "1"]);
+      p.hooks.before = p.hooks.after = p.hooks.fail = null;
+      await p.click("Ergebnis setzen");
+      expect(await p.score()).toEqual({ home: 3, away: 1 });
+    },
+  );
+
+  it.each([
+    ["409: the room refuses it as a conflict", false],
+    ["network error: it gets no answer", true],
+  ])(
+    "keeps a helper's goal on the half the organiser's own save changed when the queued score ends with %s",
+    async (_, offline) => {
+      const p = await openReal();
+      p.type("2", "1");
+      let queued: Promise<void> | undefined;
+      p.hooks.before = first(() => {
+        // The organiser changes only the home half; the away 1 is the value of the own save.
+        p.type("3");
+        queued = p.click("Ergebnis setzen");
+      });
+      p.hooks.after = first(async () => {
+        await p.helperGoal("away");
+        await p.liveUpdate();
+      });
+      let commands = 0;
+      if (offline) p.hooks.fail = () => (++commands === 2 ? "before" : null);
+      await p.click("Ergebnis setzen");
+      await queued;
+      expect(await p.score()).toEqual({ home: 2, away: 2 });
+      expect(p.shown()).toEqual(["3", "2"]);
+      p.hooks.before = p.hooks.after = p.hooks.fail = null;
+      await p.click("Ergebnis setzen");
+      expect(await p.score()).toEqual({ home: 3, away: 2 });
+    },
+  );
+
+  it("keeps a second helper's goal after a refusal when the row was drawn fresh during the wait", async () => {
+    const p = await openReal();
+    p.type("100");
+    let queued: Promise<void> | undefined;
+    p.hooks.before = first(async () => {
+      // The goal resets the row while nothing waits; the organiser types again on the new state.
+      await p.helperGoal("away");
+      await p.liveUpdate();
+      p.type("3");
+      queued = p.click("Ergebnis setzen");
+      await p.helperGoal("away");
+      await p.liveUpdate();
+    });
+    await p.click("Ergebnis setzen");
+    await queued;
+    expect(await p.score()).toEqual({ home: 0, away: 2 });
+    expect(p.shown()).toEqual(["3", "2"]);
+    p.hooks.before = null;
+    await p.click("Ergebnis setzen");
+    expect(await p.score()).toEqual({ home: 3, away: 2 });
+  });
+
+  it.each([
+    ["no live update", false],
+    ["a live update of the ended match before a second click", true],
+  ])(
+    "does not save a score queued during an Abpfiff over a helper's goal from before it (%s)",
+    async (_, liveBeforeClick) => {
+      const p = await openReal();
+      let queued: Promise<void> | undefined;
+      p.hooks.before = first(async () => {
+        await p.helperGoal("away");
+        p.type("3", "0");
+        queued = p.click("Ergebnis setzen");
+      });
+      if (liveBeforeClick) {
+        p.hooks.after = first(async () => {
+          // The page draws the ended match with the helper's goal while the score still waits,
+          // and the organiser taps again on the row that still shows 3:0.
+          await p.liveUpdate();
+          queued = p.click("Ergebnis setzen");
+        });
+      }
+      await p.click("Abpfiff");
+      await queued;
+      expect(await p.score()).toEqual({ home: 0, away: 1 });
+      expect(await p.status()).toBe("final");
+      expect(p.notice()).toContain(CONFLICT);
+      expect(p.sent.map((c) => [c.type, c.expectedVersion])).toEqual([
+        ["finishMatch", p.v0],
+        ["setScore", p.v0],
+      ]);
+      expect(p.shown()).toEqual(["3", "1"]);
+      p.hooks.before = p.hooks.after = null;
+      await p.click("Ergebnis setzen");
+      expect(await p.score()).toEqual({ home: 3, away: 1 });
+    },
+  );
 });

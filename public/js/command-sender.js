@@ -11,7 +11,7 @@ import { adoptAnswer } from "./adopt-answer.js";
  *   quiet?: boolean,
  *   reload?: boolean,
  *   expectedVersion?: number,
- *   previous?: Body | null,
+ *   basis?: Body | null,
  * }} SendOptions
  */
 
@@ -25,7 +25,7 @@ import { adoptAnswer } from "./adopt-answer.js";
  *   settle?: (body: Body | null) => Promise<void>,
  *   showReloaded: () => void,
  *   showSaved: () => void,
- *   showConflict: (command: object, previous: Body | null) => void,
+ *   showConflict: (command: object, basis: Body | null) => void,
  *   showProblem: (body: Body | null) => void,
  * }} deps
  */
@@ -46,18 +46,17 @@ export function createSender({
    * keeps the view (the caller already shows the change) and takes the new version. When someone
    * else wrote in between, it loads the state again and draws it (`showReloaded`). `settle` takes
    * the snapshot an answer carries, and loads the state only when the answer has none.
-   * `options.expectedVersion` replaces the current version for a command that undoes an earlier
-   * one. `options.previous` is the answer of the command this one follows in a chain: the command
-   * goes with the version of that answer, not with a newer version the page got meanwhile, so the
-   * room refuses it when another device changed its subject after that answer. `showConflict` gets
-   * the refused command and `options.previous`, so the page can keep what was typed for it.
+   * `options.expectedVersion` replaces the current version: for a command that undoes an earlier
+   * one, and for a command of a results row that builds on an older state (`planSend`).
+   * `options.basis` is the answer such a command builds on; `showConflict` gets the refused command
+   * and `options.basis`, so the page can keep what the organiser changed.
    *
    * @param {object} command
    * @param {SendOptions} [options]
    * @returns {Promise<Body | null>}
    */
   return async function send(command, options = {}) {
-    const sentVersion = options.expectedVersion ?? options.previous?.version ?? getSnap().version;
+    const sentVersion = options.expectedVersion ?? getSnap().version;
     const res = await post({ ...command, expectedVersion: sentVersion });
     if (res.status === 200 && res.body) {
       const kept = options.reload === false ? adoptAnswer(getSnap(), res.body, sentVersion) : null;
@@ -70,7 +69,7 @@ export function createSender({
     }
     if (res.status === 409 && res.body?.code === "versionConflict") {
       await settle(res.body);
-      showConflict(command, options.previous ?? null);
+      showConflict(command, options.basis ?? null);
       return null;
     }
     showProblem(res.body);

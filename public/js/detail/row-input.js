@@ -16,9 +16,12 @@
  *   and the value of each of its inputs (by control name).
  * @typedef {{
  *   typed: Record<string, string>,
+ *   shown?: Record<string, string>,
  *   focus: string | null,
  *   dropped: boolean,
- * }} KeptInput What the fresh row gets back; `dropped` is true when a typed value is lost.
+ * }} KeptInput What the fresh row gets back; `dropped` is true when a typed value is lost. With
+ *   `shown`, the fresh row counts as drawn with these values instead of its own, and every input
+ *   that was not typed shows its value from `shown` (`writeRowInput`).
  */
 
 /**
@@ -61,6 +64,9 @@ const pairOf = (name, names) => {
  *
  * A row whose next commands already wait to go out (`queued`) keeps every value it showed, typed
  * or not: those commands carry exactly these values, and the row shows them until their answer.
+ * It also keeps the values it was drawn with (`shown`), so a half the organiser did not touch does
+ * not read as typed against the fresh state. Else a refusal would keep that old half, and a retry
+ * would send it over a change from another device.
  *
  * @param {{ before: RowInput, fresh: FreshRow | null, queued?: boolean }} change `fresh` is null
  *   when the match has no row any more.
@@ -70,7 +76,7 @@ export function keepRowInput({ before, fresh, queued = false }) {
   const typed = Object.keys(before.typed);
   if (fresh === null) return { typed: {}, focus: null, dropped: typed.length > 0 };
   if (queued)
-    return { typed: { ...before.shown, ...before.typed }, focus: before.focus, dropped: false };
+    return { typed: before.typed, shown: before.shown, focus: before.focus, dropped: false };
   const unchanged = fresh.key === before.key;
   const expected = (/** @type {string} */ name) => before.typed[name] ?? before.shown[name];
   const differs = (/** @type {string} */ name) =>
@@ -99,21 +105,22 @@ export const inputValuesOf = ({ score, penalties }) => ({
 });
 
 /**
- * The values a results row keeps after the room refused its command as a conflict. Only what the
- * organiser changed comes back; every other input shows the fresh state, so a retry does not send
- * an old value over a change from another device.
+ * The values a results row keeps after the room refused its command or the command got no answer.
+ * Only what the organiser changed comes back; every other input shows the fresh state, so a retry
+ * does not send an old value over a change from another device.
  *
- * Without `base`, the command was the first of the row, and the organiser changed the values typed
- * since the row was drawn. With `base`, the command followed an earlier answer of the row: `base`
- * holds the values the row had for that answer (`inputValuesOf`). The organiser saw that answer as
- * the state of the row, so only the values that differ from it are changes. A value the row kept
- * while the command waited can look typed against a newer draw and still be no change.
+ * Without `base`, the organiser changed the values typed since the row was drawn: a row with
+ * waiting commands keeps the values it was drawn with (`keepRowInput`). With `base`, the command
+ * followed an answer of the row whose versions the room checked (`planSend`): `base` holds the
+ * values the row had for that answer (`inputValuesOf`). The organiser's own save is in that answer,
+ * so only the values that differ from it are changes. A value the row kept while the command
+ * waited can look typed against a newer draw and still be no change.
  *
  * @param {{ before: RowInput, base: Record<string, string> | null }} refused `before` is what
  *   the row held at the answer.
  * @returns {Record<string, string>}
  */
-export function keptAfterConflict({ before, base }) {
+export function keptForRetry({ before, base }) {
   if (base === null) return before.typed;
   const entry = { ...before.shown, ...before.typed };
   return Object.fromEntries(

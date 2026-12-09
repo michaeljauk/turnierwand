@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { freshRowOf, readRowInput } from "../public/js/detail/row-dom.js";
+import { freshRowOf, readRowInput, writeRowInput } from "../public/js/detail/row-dom.js";
 import {
   inputValuesOf,
   keepRowInput,
-  keptAfterConflict,
+  keptForRetry,
   lostInputNotice,
   resultKey,
 } from "../public/js/detail/row-input.js";
@@ -89,6 +89,26 @@ describe("the row as the page reads it", () => {
 
   it("reads a fresh row as the key and the value of each input", () => {
     expect(shows("other", oneToZero)).toEqual({ key: "other", values: oneToZero });
+  });
+
+  it("reads only the typed values as typed after a redraw that kept the drawn values", () => {
+    // A helper's goal drew 1:1 while commands waited; the row keeps 1:0 and the typed 3.
+    const row = rowOf("fresh", { "s-home": "1", "s-away": "1" });
+    writeRowInput(asRow(row), { typed: { "s-home": "3" }, shown: oneToZero, focus: null });
+    expect(readRowInput(asRow(row), null)).toEqual({
+      key: "fresh",
+      shown: oneToZero,
+      typed: { "s-home": "3" },
+      focus: null,
+    });
+    expect(freshRowOf(asRow(row)).values).toEqual({ "s-home": "3", "s-away": "0" });
+  });
+
+  it("leaves the drawn values of a row alone without shown values", () => {
+    const row = rowOf("fresh", { "s-home": "1", "s-away": "1" });
+    writeRowInput(asRow(row), { typed: { "s-home": "3" }, focus: null });
+    expect(readRowInput(asRow(row), null).typed).toEqual({ "s-home": "3" });
+    expect(freshRowOf(asRow(row)).values).toEqual({ "s-home": "3", "s-away": "1" });
   });
 });
 
@@ -213,8 +233,9 @@ describe("keepRowInput", () => {
     expect(keepRowInput({ before: focusOnly, fresh: null }).dropped).toBe(false);
   });
 
-  it("keeps the whole entry of a row whose next commands wait, also the half not typed", () => {
-    // The first save brought 2:0; the waiting commands carry 3:1, of which only 3 was typed.
+  it("keeps the whole entry of a row whose next commands wait, and the values it was drawn with", () => {
+    // The first save brought 2:0; the waiting commands carry 3:1, of which only 3 was typed. The
+    // away 1 stays a drawn value, so it does not read as typed against the fresh 0.
     const before = rowBefore({
       key: "before",
       shown: { "s-home": "1", "s-away": "1" },
@@ -223,22 +244,23 @@ describe("keepRowInput", () => {
     });
     const fresh = shows("after", { "s-home": "2", "s-away": "0" });
     expect(keepRowInput({ before, fresh, queued: true })).toEqual({
-      typed: { "s-home": "3", "s-away": "1" },
+      typed: { "s-home": "3" },
+      shown: { "s-home": "1", "s-away": "1" },
       focus: "s-home",
       dropped: false,
     });
   });
 });
 
-describe("keptAfterConflict", () => {
-  it("keeps only the typed half after the row's first command was refused", () => {
+describe("keptForRetry", () => {
+  it("keeps only the typed half after the row's first command failed", () => {
     const before = rowBefore({ shown: { "s-home": "1", "s-away": "1" }, typed: { "s-home": "4" } });
-    expect(keptAfterConflict({ before, base: null })).toEqual({ "s-home": "4" });
+    expect(keptForRetry({ before, base: null })).toEqual({ "s-home": "4" });
   });
 
   it("keeps nothing when nothing was typed", () => {
     const before = rowBefore({ shown: { "s-home": "1", "s-away": "1" } });
-    expect(keptAfterConflict({ before, base: null })).toEqual({});
+    expect(keptForRetry({ before, base: null })).toEqual({});
   });
 
   it("keeps only what differs from the answer the refused command followed", () => {
@@ -249,13 +271,13 @@ describe("keptAfterConflict", () => {
       typed: { "s-home": "3", "s-away": "1" },
     });
     const base = inputValuesOf({ score: { home: 2, away: 1 }, penalties: null });
-    expect(keptAfterConflict({ before, base })).toEqual({ "s-home": "3" });
+    expect(keptForRetry({ before, base })).toEqual({ "s-home": "3" });
   });
 
   it("keeps a value equal to the newer draw when it differs from the answer it followed", () => {
     const before = rowBefore({ shown: { "s-home": "2", "s-away": "0" } });
     const base = inputValuesOf({ score: { home: 2, away: 1 }, penalties: null });
-    expect(keptAfterConflict({ before, base })).toEqual({ "s-away": "0" });
+    expect(keptForRetry({ before, base })).toEqual({ "s-away": "0" });
   });
 
   it("compares numbers, so 03 equals 3", () => {
@@ -264,7 +286,7 @@ describe("keptAfterConflict", () => {
       typed: { "s-home": "03" },
     });
     const base = inputValuesOf({ score: { home: 3, away: 1 }, penalties: null });
-    expect(keptAfterConflict({ before, base })).toEqual({});
+    expect(keptForRetry({ before, base })).toEqual({});
   });
 });
 

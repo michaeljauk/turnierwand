@@ -2,9 +2,9 @@
 // send with the version from before the first answer, and the room could refuse it as a conflict
 // although the first command went through. So a click during the wait does not send at once: the
 // same commands again are ignored, other commands wait and go out after the first answer, if the
-// room took the first commands. The waiting commands get that answer, so they can name the version
-// they follow: a change from another device after it makes the room refuse them. Pure: no page, no
-// DOM; the page tells it the row key.
+// room took the first commands. The waiting commands get what `perform` answered for the commands
+// before (`chainAfter`), so the page can choose the version they go with (`planSend`). Pure: no page,
+// no DOM; the page tells it the row key.
 
 /**
  * @typedef {"idle" | "sending" | "queued"} RowPhase `sending`: commands of the row are on their
@@ -41,8 +41,9 @@ export function createRowGuard({ onChange = () => {} } = {}) {
      * waiting ones: the last click wins. The waiting commands go out after the room took the
      * commands before, and `perform` gets that answer as `previous` (null for the first commands).
      * The waiting commands carry the values of their click, which can be older than a change from
-     * another device. So `perform` must send them with the version of `previous`; the room then
-     * refuses them when the match changed after it. After a refusal or an error they are dropped.
+     * another device, so `perform` must choose their version from `previous` (`planSend`). Every
+     * command of the run goes out through the `perform` of the click that found the row idle.
+     * After a refusal or an error the waiting commands are dropped.
      *
      * @param {string} key
      * @param {T} commands
@@ -76,6 +77,81 @@ export function createRowGuard({ onChange = () => {} } = {}) {
       return "sent";
     },
   };
+}
+
+/**
+ * @typedef {{ type: string, entryVersion?: number }} RowCommand
+ * @typedef {{ version: number }} RowAnswer
+ * @typedef {{
+ *   last: RowAnswer | null,
+ *   basis: RowAnswer | null,
+ *   checked: boolean,
+ *   clickVersion: number,
+ * }} Chain The commands a row sent in one run of the guard: the last answer, the last answer up to
+ *   which the room checked the version of every command (`basis`), whether that is still true, and
+ *   the version the page held at the click that started the run.
+ */
+
+/**
+ * True for a command that the room refuses when its match changed after the version it names:
+ * a score or shoot-out correction (`expectedVersion`) and an undo that names its entry
+ * (`entryVersion`). The room takes Anpfiff, Abpfiff and an undo without a name at any version.
+ *
+ * @param {RowCommand} command
+ */
+export const versionChecked = (command) =>
+  command.type === "setScore" ||
+  command.type === "setPenalties" ||
+  (command.type === "undo" && command.entryVersion !== undefined);
+
+/**
+ * The chain of a click that found its row idle.
+ *
+ * @param {number} clickVersion The version the page held at the click.
+ * @returns {Chain}
+ */
+export const startChain = (clickVersion) => ({
+  last: null,
+  basis: null,
+  checked: true,
+  clickVersion,
+});
+
+/**
+ * How the next command of a row goes out. An undo names the entry of the last answer, so the room
+ * does not take back a later entry of another device. A versioned command goes with the version of
+ * `basis`: its answer holds only what the organiser saw and sent, because the room checked every
+ * command up to it. Without a basis it goes with the version of the click that started the run. An
+ * answer after an unchecked command (Anpfiff, Abpfiff) can hold a change from another device that
+ * the organiser never saw, so its version would let a waiting score overwrite that change. The cost
+ * is one refusal of the organiser's own chain, and a retry saves it. `basis` also names the values
+ * the row builds on after a refusal (`keptForRetry`).
+ *
+ * @param {Chain} chain
+ * @param {RowCommand} command
+ */
+export function planSend(chain, command) {
+  return {
+    command:
+      command.type === "undo" && chain.last
+        ? { ...command, entryVersion: chain.last.version }
+        : command,
+    expectedVersion: chain.basis?.version ?? chain.clickVersion,
+    basis: chain.basis,
+  };
+}
+
+/**
+ * The chain after the room took `command` (as `planSend` planned it) with `answer`.
+ *
+ * @param {Chain} chain
+ * @param {RowCommand} command
+ * @param {RowAnswer} answer
+ * @returns {Chain}
+ */
+export function chainAfter(chain, command, answer) {
+  const checked = chain.checked && versionChecked(command);
+  return { ...chain, last: answer, basis: checked ? answer : chain.basis, checked };
 }
 
 /**

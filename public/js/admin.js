@@ -61,13 +61,13 @@ import { overviewBack, renderOverview } from "./detail/overview.js";
 import {
   inputValuesOf,
   keepRowInput,
-  keptAfterConflict,
+  keptForRetry,
   lostInputNotice,
   resultKey,
 } from "./detail/row-input.js";
 import { readHelperForm, writeHelperForm } from "./detail/helper-form.js";
 import { freshRowOf, readRowInput, writeRowInput } from "./detail/row-dom.js";
-import { createRowGuard, rowCue } from "./detail/row-guard.js";
+import { chainAfter, createRowGuard, planSend, rowCue, startChain } from "./detail/row-guard.js";
 import {
   arrangeSettings,
   connectionLabels,
@@ -163,9 +163,9 @@ const send = createSender({
   },
   showReloaded: showLiveChange,
   showSaved: () => notice(t.common.saved, "ok"),
-  showConflict: (command, previous) => {
+  showConflict: (command, basis) => {
     draft = {};
-    redrawKeepingRow(command.matchId, rowBaseOf(previous, command.matchId));
+    redrawKeepingRow(command.matchId, rowBaseOf(basis, command.matchId));
     notice(t.errors.versionConflict);
   },
   showProblem: (body) => notice(errorText(body, errorOptions())),
@@ -1543,14 +1543,6 @@ const offersPenalties = (m) =>
   m.score.home === m.score.away &&
   penaltiesAllowed(m, snap.state.settings.tiebreakOrder);
 
-/**
- * An undo that follows an answer of its row names the entry it takes back: the entry of that
- * answer. Without the name, the room takes back the newest entry of the match, which can be a
- * helper's entry that came in after the answer.
- */
-const naming = (command, answer) =>
-  command.type === "undo" && answer ? { ...command, entryVersion: answer.version } : command;
-
 /** What a results row showed for the match after `answer`, by control name, or null if unknown. */
 function rowBaseOf(answer, matchId) {
   const match = answer?.adminSnapshot?.matches?.find((m) => m.id === matchId);
@@ -1559,31 +1551,41 @@ function rowBaseOf(answer, matchId) {
 
 /**
  * Sends the commands of a results row one after the other, each after the room answered the one
- * before, and draws the result. A command that follows an answer goes with the version of that
- * answer (`previous` for the first, if the commands waited for an earlier answer of the row), so the
- * room refuses it when another device changed the match after that answer. The first refused
- * command stops the row. The organiser may have left the step while a command was on its way: then
- * the page redraws as for a change from outside, which leaves a form step alone. "Gespeichert."
- * comes last and only if no notice about a dropped entry came up meanwhile, because that notice
- * tells the organiser more. Answers the last answer when the room took every command, else null.
+ * before, and draws the result. `chain` holds what the row sent before in this run of the row
+ * guard; the first commands of a run start it with the version of their click. Each command goes
+ * out as `planSend` decides, so the room refuses a waiting command when another device changed
+ * the match after the state the organiser saw. The first command that fails stops the row, and the
+ * row keeps only what the organiser changed (`keepRowChanges`). The organiser may have left the
+ * step while a command was on its way: then the page redraws as for a change from outside, which
+ * leaves a form step alone. "Gespeichert." comes last and only if no notice about a dropped entry
+ * came up meanwhile, because that notice tells the organiser more. Answers the chain after the
+ * last command when the room took every command, else null.
  */
-async function sendFromRow(commands, previous = null) {
+async function sendFromRow(commands, chain = null) {
   const droppedBefore = droppedNotices;
-  let answer = previous;
+  let at = chain ?? startChain(snap.version);
   for (const [sent, command] of commands.entries()) {
-    const body = await send(naming(command, answer), { quiet: true, previous: answer });
+    const plan = planSend(at, command);
+    const body = await send(plan.command, {
+      quiet: true,
+      expectedVersion: plan.expectedVersion,
+      basis: plan.basis,
+    });
     if (body) {
-      answer = body;
+      at = chainAfter(at, plan.command, body);
       continue;
     }
-    // An earlier command of the row was saved: the row shows that, not the entry before it.
-    if (sent > 0 && step === "results") redrawKeepingInput();
+    if (step === "results") {
+      // An earlier command of the row was saved: the row shows that, not the entry before it.
+      if (sent > 0) redrawKeepingInput();
+      keepRowChanges(command.matchId, rowBaseOf(plan.basis, command.matchId));
+    }
     return null;
   }
   if (step === "results") redrawKeepingInput();
   else showLiveChange();
   if (droppedNotices === droppedBefore) notice(t.common.saved, "ok");
-  return answer;
+  return at;
 }
 
 /**
@@ -2245,9 +2247,8 @@ function redrawKeepingInput() {
 
 /**
  * Draws the step again after the room refused a command of a results row as a conflict. The row
- * keeps what the organiser changed (`keptAfterConflict`, from `base` when the command followed an
- * earlier answer), so it can be sent again; nothing of it was saved. Every other input shows the
- * new state.
+ * keeps what the organiser changed (`keptForRetry`, from `base` when the command followed a checked
+ * answer), so it can be sent again; nothing of it was saved. Every other input shows the new state.
  */
 function redrawKeepingRow(matchId, base) {
   const before = step === "results" && matchId ? matchRow(matchId) : null;
@@ -2255,7 +2256,25 @@ function redrawKeepingRow(matchId, base) {
   render();
   const row = held ? matchRow(matchId) : null;
   if (!row) return;
-  writeRowInput(row, { typed: keptAfterConflict({ before: held, base }), focus: held.focus });
+  writeRowInput(row, { typed: keptForRetry({ before: held, base }), focus: held.focus });
+}
+
+/**
+ * After a command of a results row failed, the row keeps only what the organiser changed
+ * (`keptForRetry`), and every other input shows the state the page holds. While commands waited,
+ * the row showed the values of their click; a retry must not send such a value over a change from
+ * another device. The other rows keep what was typed in them.
+ */
+function keepRowChanges(matchId, base) {
+  const row = matchRow(matchId);
+  const match = snap.matches.find((m) => m.id === matchId);
+  if (!row || !match) return;
+  const held = readRowInput(row, document.activeElement);
+  writeRowInput(row, {
+    typed: keptForRetry({ before: held, base }),
+    shown: inputValuesOf(match),
+    focus: null,
+  });
 }
 
 // The clock alone moves expected times and overdue hints on the overview: draw it again when one

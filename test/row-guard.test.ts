@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { createRowGuard, rowCue } from "../public/js/detail/row-guard.js";
+import {
+  chainAfter,
+  createRowGuard,
+  planSend,
+  rowCue,
+  startChain,
+  versionChecked,
+} from "../public/js/detail/row-guard.js";
+import { resultCommandSchema } from "../src/room/commands";
 
 /** A room the guard sends to: each call waits until the test answers it. */
 function slowRoom() {
@@ -168,5 +176,69 @@ describe("rowCue", () => {
     ["queued", { busy: "true", status: texts.queued }],
   ] as const)("shows a %s row as %o", (phase, cue) => {
     expect(rowCue(phase, texts)).toEqual(cue);
+  });
+});
+
+describe("the version of a command that waits in a row", () => {
+  const score = { type: "setScore", matchId: "m1", score: { home: 3, away: 1 } };
+  const finish = { type: "finishMatch", matchId: "m1" };
+  const start = { type: "startMatch", matchId: "m1" };
+  const undo = { type: "undo", matchId: "m1" };
+  /** The chain after each command of `sent` was taken, with the answer versions 11, 12, ... */
+  const chainOf = (...sent: { type: string }[]) =>
+    sent.reduce(
+      (chain, command, i) =>
+        chainAfter(chain, planSend(chain, command).command, { version: 11 + i }),
+      startChain(10),
+    );
+
+  it("sends the first command of a click with the version of the click, without a basis", () => {
+    expect(planSend(startChain(10), score)).toEqual({
+      command: score,
+      expectedVersion: 10,
+      basis: null,
+    });
+  });
+
+  it("sends a command after a checked answer with the version of that answer, as its basis", () => {
+    expect(planSend(chainOf(score), score)).toMatchObject({
+      expectedVersion: 11,
+      basis: { version: 11 },
+    });
+  });
+
+  it.each([
+    ["Abpfiff", finish],
+    ["Anpfiff", start],
+    ["Rückgängig without a name", undo],
+  ])("sends a score after %s with the version of the click, without a basis", (_, first) => {
+    expect(planSend(chainOf(first), score)).toMatchObject({ expectedVersion: 10, basis: null });
+  });
+
+  it("keeps the last checked answer as the basis after an unchecked command", () => {
+    expect(planSend(chainOf(score, finish), score)).toMatchObject({
+      expectedVersion: 11,
+      basis: { version: 11 },
+    });
+    expect(planSend(chainOf(score, finish, score), score)).toMatchObject({ expectedVersion: 11 });
+  });
+
+  it("names the entry of the last answer in an undo, also after an unchecked command", () => {
+    expect(planSend(chainOf(finish), undo).command).toEqual({ ...undo, entryVersion: 11 });
+    expect(planSend(chainOf(score), undo).command).toEqual({ ...undo, entryVersion: 11 });
+    expect(planSend(startChain(10), undo).command).toEqual(undo);
+  });
+
+  it("takes a named undo after a checked answer as checked", () => {
+    expect(planSend(chainOf(score, undo), score)).toMatchObject({ expectedVersion: 12 });
+  });
+
+  it("counts as checked exactly the result commands the room checks", () => {
+    const types = resultCommandSchema.options.map((option) => option.shape.type.value);
+    const withVersion = resultCommandSchema.options
+      .filter((option) => "expectedVersion" in option.shape)
+      .map((option) => option.shape.type.value);
+    expect(types.filter((type) => versionChecked({ type }))).toEqual(withVersion);
+    expect(versionChecked({ type: "undo", entryVersion: 11 })).toBe(true);
   });
 });
