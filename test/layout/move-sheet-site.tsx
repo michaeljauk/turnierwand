@@ -16,8 +16,8 @@ const context: PageContext = {
 /**
  * The move sheet of the organiser page, drawn by the real `openMoveSheet` with the real style
  * sheets: five teams on four tables, so each slot holds two matches and every move retimes most of
- * the plan. The script picks a slot whose preview is long: a summary, a warning with six conflicts
- * and seven changed matches.
+ * the plan. The script opens the sheet as a drop does, with a slot and the mode "insert" picked,
+ * whose preview is long: a summary, a warning with six conflicts and seven changed matches.
  */
 const DRAW_SHEET = `
 import { openMoveSheet } from "/js/move-sheet.js";
@@ -51,8 +51,14 @@ const snap = {
   issues: [],
   conflicts: [],
 };
-openMoveSheet({ snap, stage, match: matches[9], returnFocus: () => {}, onConfirm: () => {} });
-document.querySelector('.move-sheet input[name=slot][value="8"]').click();
+openMoveSheet({
+  snap,
+  stage,
+  match: matches[9],
+  returnFocus: () => {},
+  onConfirm: () => {},
+  pick: { to: 8, mode: "insert" },
+});
 document.documentElement.dataset.drawn = "yes";
 `;
 

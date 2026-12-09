@@ -8,7 +8,8 @@
 
 /**
  * @typedef {{ stageId: string, order: string[] }} Plan
- * @typedef {{ quiet: true, expectedVersion: number }} WriteOptions
+ * @typedef {{ quiet: true, expectedVersion: number, undo: boolean }} WriteOptions `undo`: the
+ *   write takes back the move before, so a refusal says that the move stays.
  * @typedef {{
  *   write: (command: object, options: WriteOptions) => Promise<{ version: number } | null>,
  *   showPlan: (plan: Plan) => void,
@@ -38,7 +39,7 @@ export function createMover({ write, showPlan, showRoom, toast, texts }) {
     showPlan({ stageId, order: after });
     const answer = await write(
       { type: "reorderMatches", stageId, order: after },
-      { quiet: true, expectedVersion: version },
+      { quiet: true, expectedVersion: version, undo: text === null },
     );
     if (!answer) {
       showRoom();

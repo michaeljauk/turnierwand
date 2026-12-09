@@ -21,3 +21,11 @@ export function issueItems(
   ui: Pick<ErrorUi, "issueTexts"> & { issues: { unknown: string } },
   options?: ErrorOptions,
 ): { severity: string; line: string }[];
+export function conflictNotice(
+  refused: { command: { type: string }; undo?: boolean },
+  ui: {
+    errors: { versionConflict: string };
+    schedule: { moveConflict: string; undoConflict: string };
+    results: { undoConflict: string };
+  },
+): string;

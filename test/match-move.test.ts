@@ -43,7 +43,7 @@ describe("moving a match", () => {
     expect(page.written).toEqual([
       {
         command: { type: "reorderMatches", stageId: "groups", order: ["c", "b", "a"] },
-        options: { quiet: true, expectedVersion: 10 },
+        options: { quiet: true, expectedVersion: 10, undo: false },
       },
     ]);
   });
@@ -79,7 +79,7 @@ describe("taking a move back", () => {
     await Promise.resolve();
     expect(page.written[1]).toEqual({
       command: { type: "reorderMatches", stageId: "groups", order: ["a", "b", "c"] },
-      options: { quiet: true, expectedVersion: 11 },
+      options: { quiet: true, expectedVersion: 11, undo: true },
     });
     expect(page.events).toEqual(["plan c,b,a", "write", "plan a,b,c", "write"]);
   });

@@ -213,6 +213,13 @@ export class FakeNode {
   focus(): void {
     FakeNode.focused = this;
   }
+  /** The node that `scrollIntoView` was last called on, so a test can read it. */
+  static scrolledIntoView: FakeNode | null = null;
+  scrollIntoView(): void {
+    FakeNode.scrolledIntoView = this;
+  }
+  /** The height a layout gives the node; a test sets it. */
+  offsetHeight = 0;
 
   /** One compound selector: `tag`, `.class` and `[name="value"]` parts, in any mix: `input[name="x"]`. */
   private is(part: string): boolean {

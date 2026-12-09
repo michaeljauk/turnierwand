@@ -188,7 +188,9 @@ export const definiteAnswer = (status) => status === 200 || status === 409;
  * after 200 the entry is gone and the row shows the room's state, after 409 the conflict notice
  * told the organiser to check the row, so the next tap may take back what the row now shows. It
  * also ends when another command of the row goes out: the organiser then acts on what the row
- * shows, and an own entry after the remembered one would make every later undo stale.
+ * shows. An own entry after the remembered one would make the next undo stale; the room refuses
+ * it with 409, which ends the memory, so only that one undo is refused. Ending the memory early
+ * saves the organiser that one conflict notice after an own save.
  *
  * @param {RowCommand} command The command as `planSend` sent it.
  * @param {number} status

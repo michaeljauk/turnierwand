@@ -9,7 +9,7 @@
 
 import { conflictText } from "./conflict-text.js";
 import { fmt, h, participantName, t, teamName, timeOf } from "./core.js";
-import { fieldLabel, fieldNounOf, hasSeveralFields } from "./fields.js";
+import { fieldLabel, fieldNounOf, hasSeveralFields, nounSlots } from "./fields.js";
 import {
   DEFAULT_MOVE_MODE,
   MOVE_MODES,
@@ -18,6 +18,8 @@ import {
   movedOrder,
   newConflicts,
   placesByMatch,
+  planShape,
+  shapeNote,
   stageMatches,
   teamsTwice,
   withOrder,
@@ -48,6 +50,18 @@ export function placeWords(snap) {
     placeText: (place) =>
       several ? fmt(t.schedule.placeOnField, parts(place)) : timeOf(place.scheduledAt),
   };
+}
+
+/**
+ * The note above a plan whose moves change more than the picked matches (`shapeNote`), in the
+ * tournament's words for a field; null for a full plan.
+ *
+ * @param {{ snap: any, stage: { id: string, matchMinutes: number, pauseMinutes: number, fields: number } }} plan
+ * @returns {string | null}
+ */
+export function moveNote({ snap, stage }) {
+  const note = shapeNote(planShape({ stage, matches: stageMatches(snap.matches, stage.id) }));
+  return note === null ? null : fmt(t.schedule[note], nounSlots(t, fieldNounOf(snap)));
 }
 
 /**
@@ -90,6 +104,8 @@ export function moveToast({ snap, stage, match, order, other }) {
  * Opens the sheet for `match`. `onConfirm` gets the new order of the stage and the toast
  * (`moveToast`); the sheet closes right after it. `returnFocus` puts the focus back on the row's
  * button as the page shows it then: a redraw may have replaced the button that opened the sheet.
+ * `pick` opens the sheet with a slot and a mode already picked, for a drop (`dropAction`): the
+ * preview shows at once, and only the confirm saves.
  *
  * @param {{
  *   snap: any,
@@ -97,39 +113,50 @@ export function moveToast({ snap, stage, match, order, other }) {
  *   match: { id: string, number: number },
  *   returnFocus: () => void,
  *   onConfirm: (move: { before: string[], after: string[], text: string, undoable: boolean }) => void,
+ *   pick?: { to: number, mode: "swap" | "insert" },
  * }} sheet
  */
-export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
+export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm, pick }) {
   const matches = stageMatches(snap.matches, stage.id);
   const order = matches.map((m) => m.id);
   const from = order.indexOf(match.id);
   // A plan with gaps changes more than the picked matches; the sheet says so before the pick.
   const keeps = keepsPlan({ stage, matches });
+  const note = moveNote({ snap, stage });
   const { at, placeText } = placeWords(snap);
   const numberOf = (m) => fmt(t.common.matchNumber, { n: m.number });
   const pairing = (m) =>
     `${participantName(snap, m.home)} ${t.detail.versus} ${participantName(snap, m.away)}`;
 
-  let to = -1;
-  let mode = DEFAULT_MOVE_MODE;
+  let to = pick?.to ?? -1;
+  let mode = pick?.mode ?? DEFAULT_MOVE_MODE;
   const after = () => movedOrder({ order, from, to, mode });
 
   const summary = h("p", { class: "move-summary" });
   const clashLine = h("p", { class: "move-clash", hidden: true });
-  // One live region for the summary and the warning, so a screen reader hears both at a pick.
+  // One live region for the warning and the summary, so a screen reader hears both at a pick. The
+  // warning comes first, above the summary.
   const preview = h(
     "div",
     { class: "move-preview", role: "status", "aria-live": "polite" },
-    summary,
     clashLine,
+    summary,
   );
   const changeList = h("ul", { class: "move-changes" });
   const conflictList = h("ul", { class: "move-conflicts" });
   const confirm = h("button", { type: "submit", class: "button", text: t.schedule.confirmMove });
+  const cancel = h("button", {
+    type: "button",
+    class: "button ghost",
+    text: t.common.cancel,
+    onClick: () => close(),
+  });
 
   /** The preview of the picked slot and mode, or the prompt to pick one. */
   function showPreview() {
     confirm.disabled = to < 0;
+    // What scrolls into view stops above the confirm block, which sticks over the sheet's bottom.
+    form.style.setProperty("scroll-padding-bottom", `${confirmBlock.offsetHeight}px`);
     if (to < 0) {
       summary.textContent = t.schedule.pickSlot;
       clashLine.hidden = true;
@@ -211,6 +238,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
         type: "radio",
         name: "slot",
         value: String(i),
+        checked: i === to,
         disabled: own,
         onChange: () => {
           to = i;
@@ -248,66 +276,55 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
     ),
   );
 
-  const titleId = `move-title-${match.id}`;
-  const dialog = h(
-    "dialog",
-    { class: "move-sheet", "aria-labelledby": titleId },
-    h(
-      "form",
-      {
-        method: "dialog",
-        onSubmit: (event) => {
-          event.preventDefault();
-          if (to < 0) return;
-          const next = after();
-          const other = mode === "swap" ? matches[to] : null;
-          // The page draws the move first, so the focus goes back to the row as drawn now.
-          onConfirm({
-            before: order,
-            after: next,
-            ...moveToast({ snap, stage, match, order: next, other }),
-          });
-          close();
-        },
-      },
-      h("h2", { id: titleId, text: fmt(t.schedule.sheetTitle, { n: match.number }) }),
-      h(
-        "p",
-        { class: "muted" },
-        fmt(t.schedule.sheetNow, { match: pairing(match), at: at(match) }),
-      ),
-      keeps ? null : h("p", { class: "hint move-gap", text: t.schedule.gapNote }),
-      h(
-        "fieldset",
-        { class: "move-slots" },
-        h("legend", { text: t.schedule.slotsLegend }),
-        h("div", { class: "move-slot-list" }, slotRadios),
-      ),
-      h(
-        "div",
-        { class: "move-foot" },
-        h(
-          "fieldset",
-          { class: "move-modes" },
-          h("legend", { text: t.schedule.modesLegend }),
-          modeRadios,
-        ),
-        // What the pick changes scrolls on its own, so the slots and the buttons stay in view.
-        h("div", { class: "move-details" }, preview, conflictList, changeList),
-        h(
-          "div",
-          { class: "form-actions" },
-          confirm,
-          h("button", {
-            type: "button",
-            class: "button ghost",
-            text: t.common.cancel,
-            onClick: () => close(),
-          }),
-        ),
-      ),
-    ),
+  const confirmBlock = h(
+    "div",
+    { class: "move-confirm" },
+    preview,
+    h("div", { class: "form-actions" }, confirm, cancel),
   );
+  const titleId = `move-title-${match.id}`;
+  const form = h(
+    "form",
+    {
+      method: "dialog",
+      onSubmit: (event) => {
+        event.preventDefault();
+        if (to < 0) return;
+        const next = after();
+        const other = mode === "swap" ? matches[to] : null;
+        // The page draws the move first, so the focus goes back to the row as drawn now.
+        onConfirm({
+          before: order,
+          after: next,
+          ...moveToast({ snap, stage, match, order: next, other }),
+        });
+        close();
+      },
+    },
+    h("h2", { id: titleId, text: fmt(t.schedule.sheetTitle, { n: match.number }) }),
+    h("p", { class: "muted" }, fmt(t.schedule.sheetNow, { match: pairing(match), at: at(match) })),
+    note === null ? null : h("p", { class: "hint move-gap", text: note }),
+    h(
+      "fieldset",
+      { class: "move-modes" },
+      h("legend", { text: t.schedule.modesLegend }),
+      modeRadios,
+    ),
+    h(
+      "fieldset",
+      { class: "move-slots" },
+      h("legend", { text: t.schedule.slotsLegend }),
+      h("div", { class: "move-slot-list" }, slotRadios),
+    ),
+    // The lists of what the pick changes scroll on their own, so the slots stay in view.
+    h("div", { class: "move-details" }, conflictList, changeList),
+    // The warning, the summary and the buttons stick to the bottom of the sheet: a phone
+    // shows the warning next to the confirm button however long the sheet gets.
+    // The warning, the summary and the buttons stick to the bottom of the sheet: a phone
+    // shows the warning next to the confirm button however long the sheet gets.
+    confirmBlock,
+  );
+  const dialog = h("dialog", { class: "move-sheet", "aria-labelledby": titleId }, form);
 
   let open = true;
   /** Closes the sheet once, by a button, by Escape or by a page change, and gives back the focus. */
@@ -321,12 +338,21 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm }) {
   dialog.addEventListener("close", close);
   onLeave(close);
 
-  showPreview();
   document.body.append(dialog);
   dialog.showModal();
-  slotRadios
-    .map((label) => label.querySelector("input"))
-    .find((radio) => !radio.disabled)
-    ?.focus();
+  showPreview();
+  // A drop opens the sheet with a pick the organiser has not read yet, and the save cannot be
+  // taken back. So the focus goes to the least destructive action (WAI-ARIA dialog pattern):
+  // Enter closes the sheet, and only a tap on the confirm button saves. Without a pick, the first
+  // slot takes the focus.
+  if (pick) {
+    cancel.focus();
+    // The confirm block covers the bottom of a short sheet: the picked mode scrolls to above it.
+    modeRadios[MOVE_MODES.indexOf(mode)].scrollIntoView({ block: "nearest" });
+  } else
+    slotRadios
+      .map((label) => label.querySelector("input"))
+      .find((radio) => !radio.disabled)
+      ?.focus();
   return dialog;
 }

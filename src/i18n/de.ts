@@ -508,6 +508,8 @@ export const de: Messages = {
       swapInOrder: "Tauschen: die beiden Spiele tauschen ihren Platz in der Reihenfolge",
       gapNote:
         "Beim Verschieben rücken die Spiele dieser Phase ohne Lücke zusammen, auch Spiele, die du nicht verschiebst. Das lässt sich nicht rückgängig machen.",
+      timingNote:
+        "Spielzeit, Pause oder Anzahl der {nouns} dieser Phase wurden geändert, nachdem der Spielplan erstellt wurde. Beim Verschieben bekommen alle Spiele dieser Phase Zeiten nach der neuen Einstellung, auch Spiele, die du nicht verschiebst. Das lässt sich nicht rückgängig machen.",
       pickSlot: "Wähle eine Zeit, dann siehst du hier, was sich ändert.",
       movedTo: "{match} spielt {at}.",
       othersChangeOne: "1 weiteres Spiel bekommt eine neue Zeit.",
@@ -526,6 +528,8 @@ export const de: Messages = {
       retimed: "{n} weitere Spiele haben jetzt eine neue Zeit.",
       moveConflict:
         "Jemand hat das Turnier inzwischen geändert, darum ist nichts verschoben. Du siehst jetzt den aktuellen Plan.",
+      undoConflict:
+        "Rückgängig ging nicht: jemand hat das Turnier inzwischen geändert. Du siehst jetzt den aktuellen Plan.",
       conflicts: "Konflikte",
       noConflicts: "Keine Konflikte.",
       participantOverlap: "Spiel {match}: ein Team spielt gleichzeitig Spiel {other}.",
@@ -592,6 +596,8 @@ export const de: Messages = {
         sending: "Wird gespeichert …",
         queued: "Wird gespeichert … Deine Änderung folgt.",
       },
+      undoConflict:
+        "Inzwischen gibt es einen neueren Eintrag, oder dein Rückgängig ist schon angekommen. Die Zeile zeigt jetzt den aktuellen Stand. Ein weiteres Rückgängig nimmt den neuesten Eintrag zurück, auch den eines Helfers.",
     },
     decisions: {
       lotsTitle: "Los",

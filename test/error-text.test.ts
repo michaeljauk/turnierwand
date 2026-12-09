@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { errorMessage } from "../public/js/error-text.js";
+import { conflictNotice, errorMessage } from "../public/js/error-text.js";
 import { nounSlots } from "../public/js/fields.js";
 import { messagesFor } from "../src/i18n";
 import type { AdminSnapshot } from "../src/room/snapshot";
@@ -11,6 +11,7 @@ import { call, command, json, setUpCup, signInAs } from "./helpers/api";
  * developer text from the server.
  */
 const de = messagesFor("de").ui;
+const en = messagesFor("en").ui;
 
 /** Command names and words of the server's developer messages. */
 const ENGLISH = [
@@ -119,5 +120,49 @@ describe("refused request about the playing areas", () => {
 
   it("refuses to show a slot that no words fill", () => {
     expect(() => errorMessage({ code: "cannotSchedule" }, de)).toThrow(/words of a playing area/);
+  });
+});
+
+describe("the notice after a conflict on the organiser page", () => {
+  const notice = (type: string, undo?: boolean) =>
+    conflictNotice({ command: { type }, ...(undo === undefined ? {} : { undo }) }, de);
+
+  it.each([
+    ["a move", "reorderMatches", false, de.schedule.moveConflict],
+    ["the undo of a move", "reorderMatches", true, de.schedule.undoConflict],
+    ["the undo of a results row", "undo", undefined, de.results.undoConflict],
+    ["a score", "setScore", undefined, de.errors.versionConflict],
+  ])("words %s", (_, type, undo, text) => {
+    expect(notice(type, undo)).toBe(text);
+  });
+
+  it("says that a refused undo of a move did not work, and never that the move stays", () => {
+    const text = notice("reorderMatches", true);
+    expect(text).toMatch(/^Rückgängig ging nicht: /);
+    expect(text).toMatch(/jemand hat das Turnier inzwischen geändert/);
+    expect(text).toMatch(/aktuellen Plan/);
+    expect(text).not.toMatch(/bleibt/);
+  });
+
+  it("names both reasons of a refused undo of a row and warns that another undo takes back a helper's entry", () => {
+    const text = notice("undo");
+    expect(text).toMatch(/neueren Eintrag/);
+    expect(text).toMatch(/schon angekommen/);
+    expect(text).toMatch(/aktuellen Stand/);
+    expect(text).toMatch(/weiteres Rückgängig nimmt den neuesten Eintrag zurück/);
+    expect(text).toMatch(/Helfers/);
+  });
+
+  it("warns in English too that another undo takes back a helper's entry", () => {
+    const text = conflictNotice({ command: { type: "undo" } }, en);
+    expect(text).toMatch(/newer entry/);
+    expect(text).toMatch(/already arrived/);
+    expect(text).toMatch(/Another undo takes back the newest entry, also a helper's/);
+  });
+
+  it("never asks to save again or to count with +1 and -1 after a refused undo of a row", () => {
+    const text = notice("undo");
+    expect(text).not.toMatch(/\+1|-1|speichere/i);
+    expect(text).not.toBe(de.errors.undoStale);
   });
 });
