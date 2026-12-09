@@ -30,6 +30,9 @@ importers:
       '@types/node':
         specifier: 24.19.4
         version: 24.19.4
+      '@types/picomatch':
+        specifier: 4.0.3
+        version: 4.0.3
       fast-check:
         specifier: 4.11.0
         version: 4.11.0
@@ -45,6 +48,9 @@ importers:
       oxlint-tsgolint:
         specifier: 7.0.2009
         version: 7.0.2009
+      picomatch:
+        specifier: 4.0.7
+        version: 4.0.7
       playwright-core:
         specifier: 1.65.1
         version: 1.65.1
@@ -1057,6 +1063,9 @@ packages:
 
   '@types/node@24.19.4':
     resolution: {integrity: sha512-s04odlR3ksJrLu7QLi+pddkWLD0RmSbcP9KuWn2/ozQKAp/YgwBC/6x9kJj8yAzZnGPfxePm7zm7nysVPCRagw==}
+
+  '@types/picomatch@4.0.3':
+    resolution: {integrity: sha512-iG0T6+nYJ9FAPmx9SsUlnwcq1ZVRuCXcVEvWnntoPlrOpwtSTKNDC9uVAxTsC3PUvJ+99n4RpAcNgBbHX3JSnQ==}
 
   '@types/yargs-parser@21.0.3':
     resolution: {integrity: sha512-I4q9QU9MQv4oEOz4tAHJtNz1cwuLxn2F3xcc2iV5WdqLPpUnj30aUuxt1mAxYTG+oe8CZMV/+6rU4S4gRDzqtQ==}
@@ -2720,6 +2729,8 @@ snapshots:
   '@types/node@24.19.4':
     dependencies:
       undici-types: 7.24.6
+
+  '@types/picomatch@4.0.3': {}
 
   '@types/yargs-parser@21.0.3': {}
 

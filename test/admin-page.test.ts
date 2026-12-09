@@ -4,9 +4,11 @@ import { issueItems } from "../public/js/error-text.js";
 import { logoValidity, revealInvalid } from "../public/js/settings-form.js";
 import { timingChanged } from "../public/js/groups-plan.js";
 import { messagesFor, uiCatalogJson } from "../src/i18n";
-import { resultCommandSchema } from "../src/room/commands";
+import { PARTICIPANT_COMMANDS, resultCommandSchema } from "../src/room/commands";
 import { OPEN_STEP_EVENT } from "../public/js/detail/structure.js";
 import { needsWinner } from "../public/js/match-rules.js";
+import { command, signInAs, setUpCup } from "./helpers/api";
+import { adminState, helperCommand, levelKnockout, playGroups } from "./helpers/cup";
 import { FakeDocument, FakeNode } from "./helpers/fake-dom";
 
 /**
@@ -109,12 +111,18 @@ const UNVERSIONED: ReadonlySet<string> = new Set(
     .map((option) => option.shape.type.value),
 );
 
+/** Absolute result corrections: the room checks only their own match for a change. */
+const PER_MATCH: ReadonlySet<string> = new Set(["setScore", "setPenalties"]);
+
 /**
  * A room that keeps what the page saves: stages, groups and results, one version per stored
- * command. A command with a version is refused as a conflict when the version is stale, and a
- * command type can be set to be refused once. A level knockout match needs a shoot-out before it
- * ends, as in the room. `meanwhile` runs while a command of the page is on its way, before the
- * room takes it: what another device or the organiser does in that moment.
+ * command. A command with a version is refused as a conflict when the version is stale, as in the
+ * room: a score or shoot-out correction only when its match changed since that version, every
+ * other versioned command when the tournament changed at all. The room's `after` list of own
+ * entries is not modelled, because the organiser page sends none. A command type can be set to be
+ * refused once. A level knockout match needs a shoot-out before it ends, as in the room.
+ * `meanwhile` runs while a command of the page is on its way, before the room takes it: what
+ * another device or the organiser does in that moment.
  */
 class StoredRoom {
   version = 10;
@@ -123,6 +131,10 @@ class StoredRoom {
   matches: Record<string, unknown>[];
   readonly refuseOnce = new Map<string, string>();
   meanwhile: ((command: Sent) => void) | null = null;
+  /** The version of the newest stored command on each match. */
+  private readonly matchChangedAt = new Map<unknown, number>();
+  /** The version of the newest stored command that can change who plays a match. */
+  private participantsChangedAt = 0;
 
   constructor(private readonly options: Options) {
     this.stages = options.stages ?? [];
@@ -138,7 +150,7 @@ class StoredRoom {
   }
 
   apply(command: Sent & { expectedVersion?: number }) {
-    if (!UNVERSIONED.has(command.type) && command.expectedVersion !== this.version) {
+    if (!UNVERSIONED.has(command.type) && this.stale(command)) {
       return { status: 409, body: { ok: false, code: "versionConflict", version: this.version } };
     }
     const code = this.refuseOnce.get(command.type) ?? this.refusal(command);
@@ -156,12 +168,22 @@ class StoredRoom {
     }
     if (command.type === "finishMatch") this.change(command.matchId, { status: "final" });
     this.version += 1;
+    if (command.matchId !== undefined) this.matchChangedAt.set(command.matchId, this.version);
+    if (PARTICIPANT_COMMANDS.has(command.type)) this.participantsChangedAt = this.version;
     return { status: 200, body: { ok: true, version: this.version } };
   }
 
   /** A goal that a helper enters on another device. */
   helperGoal(matchId: string, side: keyof Score) {
     this.apply({ type: "goal", matchId, side, delta: 1 });
+  }
+
+  /** As the room decides a version conflict (src/tournament-room.ts versionConflict). */
+  private stale({ type, matchId, expectedVersion }: Sent & { expectedVersion?: number }) {
+    if (expectedVersion === undefined || expectedVersion > this.version) return true;
+    if (!PER_MATCH.has(type)) return expectedVersion !== this.version;
+    const changedAt = Math.max(this.matchChangedAt.get(matchId) ?? 0, this.participantsChangedAt);
+    return changedAt > expectedVersion;
   }
 
   private match(matchId: unknown) {
@@ -1224,5 +1246,159 @@ describe("Abpfiff of a results row with a typed score", () => {
     await finish[0]?.fire("click");
     expect(kinds(page)).toEqual(["finishMatch"]);
     expect(page.notice()).toBe(RESET.replace("{n}", "2"));
+  });
+
+  describe("a results row with a command on its way", () => {
+    const buttonOf = (page: Page, text: string, id = "m1") =>
+      rowOf(page, id).find((n) => n.tag === "button" && n.text() === text)[0]!;
+
+    it("sends the commands of one Abpfiff for a double click", async () => {
+      const page = await openResults();
+      type(page, "2", "1");
+      const finish = buttonOf(page, "Abpfiff");
+      await Promise.all([finish.fire("click"), finish.fire("click")]);
+      expect(kinds(page)).toEqual(["setScore", "finishMatch"]);
+      expect(page.room.matches[0]).toMatchObject({ status: "final", score: { home: 2, away: 1 } });
+      expect(page.notice()).toBe("Gespeichert.");
+    });
+
+    it("marks the row as busy while its command is on its way, and not after the answer", async () => {
+      const page = await openResults(live(1), live(2));
+      const busy: (string | undefined)[] = [];
+      page.room.meanwhile = () => {
+        busy.push(rowOf(page, "m1").attrs["aria-busy"]);
+        // A goal on another device draws the rows again while the command is on its way.
+        page.room.helperGoal("m2", "home");
+        page.liveUpdate();
+        busy.push(rowOf(page, "m1").attrs["aria-busy"]);
+      };
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      expect(busy).toEqual(["true", "true"]);
+      expect(rowOf(page, "m1").attrs["aria-busy"]).toBeUndefined();
+    });
+
+    it("takes the next click of a row after the room refused its command", async () => {
+      const page = await openResults();
+      page.room.refuseOnce.set("setScore", "matchFinal");
+      type(page, "2", "1");
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      await buttonOf(page, "Ergebnis setzen").fire("click");
+      expect(kinds(page)).toEqual(["setScore", "setScore"]);
+      expect(page.room.matches[0]).toMatchObject({ score: { home: 2, away: 1 } });
+      expect(rowOf(page, "m1").attrs["aria-busy"]).toBeUndefined();
+    });
+
+    it("keeps another row usable while one row waits for its answer", async () => {
+      const page = await openResults(live(1), live(2));
+      type(page, "2", "0", "m1");
+      type(page, "0", "3", "m2");
+      let other: Promise<void> | undefined;
+      page.room.meanwhile = () => {
+        page.room.meanwhile = null;
+        other = buttonOf(page, "Ergebnis setzen", "m2").fire("click");
+      };
+      await buttonOf(page, "Ergebnis setzen", "m1").fire("click");
+      await other;
+      expect(page.sent.map((c) => [c.type, c.matchId])).toEqual([
+        ["setScore", "m1"],
+        ["setScore", "m2"],
+      ]);
+      expect(page.room.matches.map((m) => m.score)).toEqual([
+        { home: 2, away: 0 },
+        { home: 0, away: 3 },
+      ]);
+    });
+  });
+
+  describe("the test room against the real room", () => {
+    /** A room the same commands go to: it answers the HTTP status of each. */
+    interface ResultRoom {
+      version: () => Promise<number>;
+      helperGoal: (matchId: string) => Promise<number>;
+      send: (command: Sent, expectedVersion: number) => Promise<number>;
+    }
+    type Pair = { a: string; b: string };
+    const CORRECTIONS = {
+      setScore: (matchId: string, n: number) => ({
+        type: "setScore",
+        matchId,
+        score: { home: n, away: 0 },
+      }),
+      setPenalties: (matchId: string, n: number) => ({
+        type: "setPenalties",
+        matchId,
+        penalties: { home: n, away: n - 1 },
+      }),
+    };
+    type Correction = keyof typeof CORRECTIONS;
+
+    /**
+     * A goal on match b, two corrections on match a with the version from before the goal, and a
+     * correction with a version the room has not reached.
+     */
+    async function sequence(room: ResultRoom, { a, b }: Pair, kind: Correction) {
+      const seen = await room.version();
+      return [
+        await room.helperGoal(b),
+        await room.send(CORRECTIONS[kind](a, 4), seen),
+        await room.send(CORRECTIONS[kind](a, 5), seen),
+        await room.send(CORRECTIONS[kind](b, 6), seen + 100),
+      ];
+    }
+
+    function testRoom(kind: Correction): ResultRoom {
+      const match = (number: number) =>
+        kind === "setScore"
+          ? live(number)
+          : { ...knockout({ home: 1, away: 1 }), id: `m${number}`, number };
+      const room = new StoredRoom({ step: "results", matches: [match(1), match(2)] });
+      return {
+        version: async () => room.version,
+        helperGoal: async (matchId) =>
+          room.apply({ type: "goal", matchId, side: "home", delta: 1 }).status,
+        send: async (sent, expectedVersion) => room.apply({ ...sent, expectedVersion }).status,
+      };
+    }
+
+    /** Two live group matches, or two level semifinals, in a room behind the real Worker. */
+    async function realRoom(kind: Correction): Promise<{ room: ResultRoom; pair: Pair }> {
+      const slug = `stub-contract-${kind.toLowerCase()}`;
+      const { cookie } = await signInAs();
+      const { token } = await setUpCup(cookie, slug);
+      let pair: Pair = { a: "finals-sf1", b: "finals-sf2" };
+      if (kind === "setPenalties") {
+        await playGroups(cookie, slug, token);
+        await levelKnockout(token, pair.a);
+        await levelKnockout(token, pair.b);
+      } else {
+        const groupMatches = (await adminState(cookie, slug)).state.matches.filter(
+          (m) => m.stageId === "groups",
+        );
+        pair = { a: groupMatches[0]!.id, b: groupMatches[1]!.id };
+        for (const matchId of [pair.a, pair.b]) {
+          expect((await helperCommand(token, { type: "startMatch", matchId })).status).toBe(200);
+        }
+      }
+      return {
+        pair,
+        room: {
+          version: async () => (await adminState(cookie, slug)).version,
+          helperGoal: async (matchId) =>
+            (await helperCommand(token, { type: "goal", matchId, side: "home", delta: 1 })).status,
+          send: async (sent, expectedVersion) =>
+            (await command(cookie, slug, { ...sent, expectedVersion })).status,
+        },
+      };
+    }
+
+    it.each(["setScore", "setPenalties"] as const)(
+      "answers %s after a goal on another match with the status codes of the room",
+      async (kind) => {
+        const real = await realRoom(kind);
+        const expected = await sequence(real.room, real.pair, kind);
+        expect(expected).toEqual([200, 200, 409, 409]);
+        expect(await sequence(testRoom(kind), { a: "m1", b: "m2" }, kind)).toEqual(expected);
+      },
+    );
   });
 });
