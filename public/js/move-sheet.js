@@ -26,6 +26,18 @@ import {
 } from "./move-plan.js";
 import { onLeave } from "./page.js";
 
+/**
+ * Enter in a radio button would submit the form (implicit submission), and a move that cannot be
+ * undone must not save by a key that only picks. So the radio buttons of the sheet swallow Enter;
+ * the arrow keys keep their native job, and the confirm button takes Enter and Space itself.
+ * https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#implicit-submission
+ *
+ * @param {{ key: string, preventDefault: () => void }} event
+ */
+function holdEnter(event) {
+  if (event.key === "Enter") event.preventDefault();
+}
+
 /** The words of a match's state in the slot list; a planned match has none. */
 const STATUS_TEXT = { live: () => t.schedule.slotLive, final: () => t.schedule.slotFinal };
 
@@ -155,8 +167,14 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm, pick
   /** The preview of the picked slot and mode, or the prompt to pick one. */
   function showPreview() {
     confirm.disabled = to < 0;
+    fillPreview();
     // What scrolls into view stops above the confirm block, which sticks over the sheet's bottom.
+    // The block has its new height only after the preview is drawn.
     form.style.setProperty("scroll-padding-bottom", `${confirmBlock.offsetHeight}px`);
+  }
+
+  /** Draws the summary, the warning and the list of changes of the picked slot and mode. */
+  function fillPreview() {
     if (to < 0) {
       summary.textContent = t.schedule.pickSlot;
       clashLine.hidden = true;
@@ -240,6 +258,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm, pick
         value: String(i),
         checked: i === to,
         disabled: own,
+        onKeydown: holdEnter,
         onChange: () => {
           to = i;
           showPreview();
@@ -267,6 +286,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm, pick
         name: "mode",
         value,
         checked: value === mode,
+        onKeydown: holdEnter,
         onChange: () => {
           mode = value;
           showPreview();
@@ -276,6 +296,7 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm, pick
     ),
   );
 
+  const slotList = h("div", { class: "move-slot-list" }, slotRadios);
   const confirmBlock = h(
     "div",
     { class: "move-confirm" },
@@ -310,16 +331,9 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm, pick
       h("legend", { text: t.schedule.modesLegend }),
       modeRadios,
     ),
-    h(
-      "fieldset",
-      { class: "move-slots" },
-      h("legend", { text: t.schedule.slotsLegend }),
-      h("div", { class: "move-slot-list" }, slotRadios),
-    ),
+    h("fieldset", { class: "move-slots" }, h("legend", { text: t.schedule.slotsLegend }), slotList),
     // The lists of what the pick changes scroll on their own, so the slots stay in view.
     h("div", { class: "move-details" }, conflictList, changeList),
-    // The warning, the summary and the buttons stick to the bottom of the sheet: a phone
-    // shows the warning next to the confirm button however long the sheet gets.
     // The warning, the summary and the buttons stick to the bottom of the sheet: a phone
     // shows the warning next to the confirm button however long the sheet gets.
     confirmBlock,
@@ -347,8 +361,14 @@ export function openMoveSheet({ snap, stage, match, returnFocus, onConfirm, pick
   // slot takes the focus.
   if (pick) {
     cancel.focus();
-    // The confirm block covers the bottom of a short sheet: the picked mode scrolls to above it.
+    // The focus does not lead the scroll to the pick, so the sheet scrolls there itself. The list
+    // puts the picked slot at its top. The sheet scrolls from its top, first to the picked mode and
+    // then to the picked slot, so that in the short sheet of a phone in landscape the slot, which
+    // is the lower one, ends above the confirm block and only the mode may lose a few pixels.
+    slotList.scrollTop = slotRadios[to].offsetTop;
+    form.scrollTop = 0;
     modeRadios[MOVE_MODES.indexOf(mode)].scrollIntoView({ block: "nearest" });
+    slotRadios[to].scrollIntoView({ block: "nearest" });
   } else
     slotRadios
       .map((label) => label.querySelector("input"))

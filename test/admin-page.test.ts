@@ -23,7 +23,7 @@ import {
   setUpCup,
 } from "./helpers/api";
 import { adminState, helperCommand, levelKnockout, playGroups } from "./helpers/cup";
-import { FakeDocument, FakeNode } from "./helpers/fake-dom";
+import { FAKE_ROW_PX, FakeDocument, FakeNode } from "./helpers/fake-dom";
 import { SEED } from "./property/support";
 import type { TournamentState } from "../src/core/types";
 
@@ -3284,6 +3284,12 @@ describe("schedule step: moving a match", () => {
       expect(page.text()).not.toMatch(FIELD_LABEL);
     });
 
+    it("puts the focus on the first slot when the button opens the sheet", async () => {
+      const page = await openAdmin(options(1, 5));
+      const dialog = await openSheet(page, 5);
+      expect(FakeNode.focused).toBe(radios(dialog, "slot")[0]);
+    });
+
     it("shows what changes for the picked slot before anything is sent", async () => {
       const page = await openAdmin(options(1, 5));
       const dialog = await openSheet(page, 5);
@@ -3604,9 +3610,18 @@ describe("schedule step: moving a match", () => {
     await sortable()[to]?.fire("drop", { dataTransfer: transfer });
     await settle();
   }
-  /** Enter as the browser takes it: a button is clicked, a radio button submits its form. */
+  /**
+   * Enter as the browser takes it: the page may cancel the key; if it does not, a button is clicked
+   * and a radio button submits its form.
+   */
   async function pressEnter() {
     const target = FakeNode.focused;
+    let cancelled = false;
+    await target?.fire("keydown", { key: "Enter", preventDefault: () => (cancelled = true) });
+    if (cancelled) {
+      await settle();
+      return;
+    }
     if (target?.tag === "input" || target?.attrs.type === "submit") {
       let form: FakeNode | null | undefined = target;
       while (form && form.tag !== "form") form = form.parent;
@@ -3651,15 +3666,49 @@ describe("schedule step: moving a match", () => {
       expect(sheet(page)).toBeUndefined();
     });
 
-    it("scrolls the picked mode to above the confirm block, which covers the bottom of a short sheet", async () => {
+    it("scrolls the slot list to the picked slot, then the sheet to the mode and the slot", async () => {
       const page = await openAdmin(gaps());
       FakeNode.scrolledIntoView = null;
       await drag(page, 7, 1);
       const dialog = sheet(page)!;
       const insert = radios(dialog, "mode").find((r) => r.value === "insert");
-      expect(FakeNode.scrolledIntoView).toBe(insert?.parent);
-      const form = dialog.find((n) => n.tag === "form")[0];
-      expect(form?.styleProperties["scroll-padding-bottom"]).toBe("0px");
+      const list = dialog.find((n) => n.classes().includes("move-slot-list"))[0];
+      expect(list?.scrollTop).toBe(FAKE_ROW_PX);
+      expect(dialog.find((n) => n.tag === "form")[0]?.scrollTop).toBe(0);
+      expect(FakeNode.scrolledNodes).toEqual([insert?.parent, slotLabels(dialog)[1]]);
+    });
+
+    it("keeps the scroll padding as tall as the confirm block at open and after each pick", async () => {
+      const page = await openAdmin(gaps());
+      await drag(page, 7, 1);
+      const dialog = sheet(page)!;
+      const form = dialog.find((n) => n.tag === "form")[0]!;
+      const block = dialog.find((n) => n.classes().includes("move-confirm"))[0]!;
+      const paddingIsBlock = () =>
+        expect(form.styleProperties["scroll-padding-bottom"]).toBe(`${block.offsetHeight}px`);
+      expect(block.offsetHeight).toBeGreaterThan(0);
+      paddingIsBlock();
+      await choose(dialog, "slot", "4");
+      paddingIsBlock();
+      await choose(dialog, "mode", "swap");
+      paddingIsBlock();
+    });
+
+    it("does not save on Enter in a radio button, only on the Verschieben button", async () => {
+      const page = await openAdmin(gaps());
+      await drag(page, 7, 1);
+      const dialog = sheet(page)!;
+      for (const radio of [radios(dialog, "mode")[0]!, radios(dialog, "slot")[1]!]) {
+        radio.focus();
+        await pressEnter();
+        expect(page.sent).toEqual([]);
+        expect(sheet(page)).toBe(dialog);
+      }
+      dialog.find((n) => n.tag === "button" && n.text() === "Verschieben")[0]?.focus();
+      await pressEnter();
+      expect(page.sent.map((c) => c.order)).toEqual([
+        ["m1", "m8", "m2", "m3", "m4", "m5", "m6", "m7"],
+      ]);
     });
 
     it("saves the dropped order only at the confirm, and offers no undo", async () => {
@@ -3691,8 +3740,8 @@ describe("schedule step: moving a match", () => {
     it("opens the sheet with the timing note when only the timing changed after the plan", async () => {
       const page = await openAdmin(timing());
       const note =
-        "Spielzeit, Pause oder Anzahl der Felder dieser Phase wurden geändert, " +
-        "nachdem der Spielplan erstellt wurde. " +
+        "Seit der Spielplan erstellt wurde, hat sich in dieser Phase die Spielzeit, " +
+        "die Pause oder die Anzahl der Felder geändert. " +
         "Beim Verschieben bekommen alle Spiele dieser Phase Zeiten nach der neuen Einstellung, " +
         "auch Spiele, die du nicht verschiebst. Das lässt sich nicht rückgängig machen.";
       expect(gapNote(page.step)).toEqual([note]);

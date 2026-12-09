@@ -5,6 +5,9 @@
  * joined by spaces for descendants.
  */
 
+/** The height of one child in the fake layout (`offsetTop`). */
+export const FAKE_ROW_PX = 44;
+
 export class FakeNode {
   children: FakeNode[] = [];
   parent: FakeNode | null = null;
@@ -213,13 +216,28 @@ export class FakeNode {
   focus(): void {
     FakeNode.focused = this;
   }
-  /** The node that `scrollIntoView` was last called on, so a test can read it. */
-  static scrolledIntoView: FakeNode | null = null;
-  scrollIntoView(): void {
-    FakeNode.scrolledIntoView = this;
+  /** The nodes `scrollIntoView` was called on, in order, so a test can read them. */
+  static scrolledNodes: FakeNode[] = [];
+  /** The node that `scrollIntoView` was last called on. */
+  static get scrolledIntoView(): FakeNode | null {
+    return FakeNode.scrolledNodes.at(-1) ?? null;
   }
-  /** The height a layout gives the node; a test sets it. */
-  offsetHeight = 0;
+  static set scrolledIntoView(node: FakeNode | null) {
+    FakeNode.scrolledNodes = node ? [node] : [];
+  }
+  scrollIntoView(): void {
+    FakeNode.scrolledNodes.push(this);
+  }
+  /** How far a scrolling node is scrolled. */
+  scrollTop = 0;
+  /** A layout of one character per pixel: a node is as tall as its text, so a longer text grows it. */
+  get offsetHeight(): number {
+    return this.textContent.length;
+  }
+  /** The place of the node in its parent: every child is {@link FAKE_ROW_PX} tall, one below the other. */
+  get offsetTop(): number {
+    return (this.parent?.children.indexOf(this) ?? 0) * FAKE_ROW_PX;
+  }
 
   /** One compound selector: `tag`, `.class` and `[name="value"]` parts, in any mix: `input[name="x"]`. */
   private is(part: string): boolean {

@@ -97,6 +97,45 @@ describe.each(VIEWPORTS)("move sheet with a long preview at $width px", (viewpor
     );
   });
 
+  it("shows the picked slot when the sheet opens, while the focus stays on Abbrechen", async () => {
+    const page = await openSheet(viewport);
+    const checked = ".move-slot:has(input:checked)";
+    expect(await page.locator(checked).textContent()).toMatch(/Spiel 9/);
+    expect(await page.evaluate<boolean>(`(${SHOWS_CENTRE})(${JSON.stringify(checked)})`)).toBe(
+      true,
+    );
+    expect(await page.evaluate("document.activeElement?.textContent")).toBe("Abbrechen");
+  });
+
+  it("keeps the scroll padding at least as tall as the confirm block, at open and after each pick", async () => {
+    const page = await openSheet(viewport);
+    const lag = () =>
+      page.evaluate<number>(`(() => {
+        const form = document.querySelector(".move-sheet form");
+        const padding = parseFloat(getComputedStyle(form).scrollPaddingBottom);
+        return document.querySelector(".move-confirm").offsetHeight - padding;
+      })()`);
+    expect(await lag()).toBeLessThanOrEqual(0.5);
+    await page.locator(".move-slot input").first().check({ force: true });
+    expect(await lag()).toBeLessThanOrEqual(0.5);
+    await page.locator(".move-mode input").first().check({ force: true });
+    expect(await lag()).toBeLessThanOrEqual(0.5);
+  });
+
+  it("does not save on Enter in a radio group, only on the Verschieben button", async () => {
+    const page = await openSheet(viewport);
+    const confirmed = () => page.evaluate("document.documentElement.dataset.confirmed ?? '0'");
+    for (const radio of [".move-mode input:checked", ".move-slot input:checked"]) {
+      await page.locator(radio).focus();
+      await page.keyboard.press("Enter");
+      expect(await confirmed()).toBe("0");
+    }
+    expect(await page.locator(".move-sheet[open]").count()).toBe(1);
+    await page.locator(".move-sheet button[type=submit]").focus();
+    await page.keyboard.press("Enter");
+    expect(await confirmed()).toBe("1");
+  });
+
   it("keeps the confirm button inside the sheet and the sheet inside the screen", async () => {
     const page = await openSheet(viewport);
     const sheet = await box(page, ".move-sheet");
@@ -106,3 +145,17 @@ describe.each(VIEWPORTS)("move sheet with a long preview at $width px", (viewpor
     expect(sheet.y + sheet.height).toBeLessThanOrEqual(viewport.height + 0.5);
   });
 });
+
+// In a phone in landscape the confirm block takes 195 of the 344 px of the sheet. The picked mode and
+// the picked slot fill what is left, so the title and the note stay one scroll above.
+describe.each(VIEWPORTS.filter(({ height }) => height >= 800))(
+  "move sheet at $width px, tall enough for the top",
+  (viewport) => {
+    it("keeps the title or the note about what cannot be undone in view when the sheet opens", async () => {
+      const page = await openSheet(viewport);
+      const shows = (selector: string) =>
+        page.evaluate<boolean>(`(${SHOWS_CENTRE})(${JSON.stringify(selector)})`);
+      expect((await shows(".move-sheet h2")) || (await shows(".move-gap"))).toBe(true);
+    });
+  },
+);

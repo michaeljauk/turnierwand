@@ -17,7 +17,8 @@ const context: PageContext = {
  * The move sheet of the organiser page, drawn by the real `openMoveSheet` with the real style
  * sheets: five teams on four tables, so each slot holds two matches and every move retimes most of
  * the plan. The script opens the sheet as a drop does, with a slot and the mode "insert" picked,
- * whose preview is long: a summary, a warning with six conflicts and seven changed matches.
+ * whose preview is long: a summary, a warning with six conflicts and seven changed matches. A
+ * confirm counts itself in `data-confirmed` on the page.
  */
 const DRAW_SHEET = `
 import { openMoveSheet } from "/js/move-sheet.js";
@@ -56,7 +57,9 @@ openMoveSheet({
   stage,
   match: matches[9],
   returnFocus: () => {},
-  onConfirm: () => {},
+  onConfirm: () => {
+    document.documentElement.dataset.confirmed = String(Number(document.documentElement.dataset.confirmed ?? 0) + 1);
+  },
   pick: { to: 8, mode: "insert" },
 });
 document.documentElement.dataset.drawn = "yes";
