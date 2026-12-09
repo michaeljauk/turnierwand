@@ -2317,6 +2317,10 @@ describe("a results row against the real room behind the Worker", () => {
         answer === "200" ? { home: 3, away: goalDuring } : { home: 0, away: goals },
       );
       expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(answer === "409");
+      // Row a's "Gespeichert." at the end of its run does not replace what b's command ended with.
+      if (answer === "409") expect(p.notice()).toContain(CONFLICT);
+      else if (answer === "200") expect(p.notice()).toBe("Gespeichert.");
+      else expect(p.notice()).not.toBe("Gespeichert.");
       // The organiser saves again: with 3 typed again where the row no longer shows it.
       p.hooks.before = p.hooks.after = p.hooks.fail = null;
       if (p.shown(p.b)[0] !== "3") p.type("3", undefined, p.b);
