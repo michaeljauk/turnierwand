@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { configDefaults, defineConfig } from "vitest/config";
 import { MIGRATIONS_DIR, WRANGLER_CONFIG } from "./test/startup-files.ts";
@@ -8,6 +9,9 @@ const BUILD_COMMIT = '"testcommit1234"';
 const ASSET_VERSION = '"a1b2c3d4e5f6"';
 // The default 5 s fails tests on a loaded machine, e.g. in the pre-push hook.
 const TEST_TIMEOUT = 30_000;
+// Vitest matches the triggers against absolute paths. Anchor the migrations trigger at the project root,
+// so that a folder named migrations elsewhere (node_modules, fixtures) does not rerun every test.
+const MIGRATIONS_TRIGGER = join(process.cwd(), MIGRATIONS_DIR, "**");
 
 export default defineConfig(async () => {
   const migrations = await readD1Migrations(`./${MIGRATIONS_DIR}`);
@@ -36,7 +40,7 @@ export default defineConfig(async () => {
       // and are not in it, so a change to either must rerun every test.
       forceRerunTriggers: [
         ...configDefaults.forceRerunTriggers,
-        "**/migrations/**",
+        MIGRATIONS_TRIGGER,
         "**/wrangler.jsonc",
       ],
       // Hands the rerun triggers of the resolved config to test/rerun-triggers.test.ts.
