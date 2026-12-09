@@ -78,7 +78,7 @@ export function copyTournament(source: TournamentState, options: CopyOptions): T
     const groups = source.groups
       .filter((g) => g.stageId === stage.id)
       .map((g) => (options.teams ? g : { ...g, entrants: [] }));
-    if (stage.kind === "group" && groups.length > 0) {
+    if (stage.kind === "group") {
       state = apply(state, { type: "setGroups", expectedVersion: 0, stageId: stage.id, groups });
     }
     const planned = source.matches.filter((m) => m.stageId === stage.id);

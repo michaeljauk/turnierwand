@@ -127,6 +127,31 @@ describe("copyTournament", () => {
     expect(order(copied)).not.toEqual(groupIds);
   });
 
+  it("plans a stage again when the source plan lacks a match of its groups, instead of reordering", () => {
+    const partial = playedCup();
+    const dropped = partial.matches.find((m) => m.stageId === "groups") as { id: string };
+    const withGap = {
+      ...partial,
+      matches: partial.matches.filter((m) => m.id !== dropped.id),
+    };
+    const copied = copyTournament(withGap, { startAt: "2028-01-15T09:00", teams: true });
+    const ids = (s: TournamentState) =>
+      s.matches.filter((m) => m.stageId === "groups").map((m) => m.id);
+    expect(ids(copied)).toContain(dropped.id);
+    expect(ids(copied)).toHaveLength(ids(source).length);
+  });
+
+  it("copies a group stage that has no groups and no matches", () => {
+    const bare = state({
+      stages: [groupStage({ fields: 1 })],
+      settings: settings({ startAt: "2027-01-09T09:00" }),
+    });
+    const copied = copyTournament(bare, { startAt: "2028-01-15T09:00", teams: true });
+    expect(copied.stages).toEqual(bare.stages);
+    expect(copied.groups).toEqual([]);
+    expect(copied.matches).toEqual([]);
+  });
+
   it("without the teams keeps the groups of the first stage empty and leaves the later stages out", () => {
     const empty = copyTournament(source, { startAt: "2028-01-15T09:00", teams: false });
     expect(empty.teams).toEqual([]);
