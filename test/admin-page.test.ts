@@ -3918,6 +3918,78 @@ describe("schedule step: moving a match", () => {
       shortLastSlot: { teams: 8, fields: 3, finalStage: false },
       knockout: { teams: 8, fields: 2, finalStage: true },
     };
+    /**
+     * How full the slots of one stage are: all, all but a shorter last one, or at least one slot
+     * before the last with free fields (the last slot may be short in any plan).
+     */
+    type SlotFill = "full" | "shortLast" | "gaps";
+    /** The slot fill of each stage that a plan name promises. */
+    const PLAN_SHAPES: Record<Plan, Record<string, SlotFill>> = {
+      full: { groups: "full" },
+      gaps: { groups: "gaps" },
+      finals: { groups: "full", finals: "gaps" },
+      shortLastSlot: { groups: "shortLast" },
+      knockout: { groups: "full", finals: "full" },
+    };
+
+    /** Why a stage's slots do not have the fill that its plan promises, or undefined when they do. */
+    function slotFillFault(
+      fill: SlotFill,
+      slotSizes: number[],
+      fields: number,
+    ): string | undefined {
+      const isFull = (size: number) => size === fields;
+      const last = slotSizes.length - 1;
+      const beforeLast = slotSizes.slice(0, last);
+      const holds = {
+        full: slotSizes.length > 0 && slotSizes.every(isFull),
+        shortLast: slotSizes.length > 1 && beforeLast.every(isFull) && slotSizes[last]! < fields,
+        gaps: beforeLast.some((size) => !isFull(size)),
+      }[fill];
+      return holds
+        ? undefined
+        : `expected ${fill} slots on ${fields} fields, got [${slotSizes.join(",")}]`;
+    }
+
+    describe("slotFillFault", () => {
+      it.each<{ fill: SlotFill; slotSizes: number[]; holds: boolean }>([
+        { fill: "full", slotSizes: [], holds: false },
+        { fill: "full", slotSizes: [3, 3, 3], holds: true },
+        { fill: "full", slotSizes: [3, 3, 1], holds: false },
+        { fill: "gaps", slotSizes: [3, 3, 1], holds: false },
+        { fill: "gaps", slotSizes: [3, 1, 3], holds: true },
+        { fill: "gaps", slotSizes: [], holds: false },
+        { fill: "shortLast", slotSizes: [1], holds: false },
+        { fill: "shortLast", slotSizes: [3, 3, 1], holds: true },
+        { fill: "shortLast", slotSizes: [3, 1, 3], holds: false },
+        { fill: "shortLast", slotSizes: [3, 1, 1], holds: false },
+        { fill: "shortLast", slotSizes: [3, 3, 3], holds: false },
+      ])("$fill on $slotSizes holds: $holds", ({ fill, slotSizes, holds }) => {
+        expect(slotFillFault(fill, slotSizes, 3) === undefined).toBe(holds);
+      });
+    });
+
+    /** The number of matches in each slot of a stage, in time order. */
+    function slotSizesOf(matches: { stageId: string; scheduledAt: string }[], stageId: string) {
+      const perSlot = new Map<string, number>();
+      for (const m of matches.filter((match) => match.stageId === stageId)) {
+        perSlot.set(m.scheduledAt, (perSlot.get(m.scheduledAt) ?? 0) + 1);
+      }
+      return [...perSlot].sort(([a], [b]) => a.localeCompare(b)).map(([, size]) => size);
+    }
+
+    /** Fails with the plan name when the seeded room does not have the shape that the plan name promises. */
+    function expectPlanShape(
+      plan: Plan,
+      matches: { stageId: string; scheduledAt: string }[],
+      fields: number,
+    ) {
+      for (const [stageId, fill] of Object.entries(PLAN_SHAPES[plan])) {
+        const fault = slotFillFault(fill, slotSizesOf(matches, stageId), fields);
+        if (fault) throw new Error(`plan "${plan}", stage "${stageId}": ${fault}`);
+      }
+    }
+
     const groupOf = (id: string, teams: number[]) => ({
       id,
       stageId: "groups",
@@ -3978,6 +4050,7 @@ describe("schedule step: moving a match", () => {
       }
       const snapshot = await adminState(cookie, slug);
       expect(snapshot.state.settings.startAt).toBe(TOURNAMENT_START);
+      expectPlanShape(plan, snapshot.state.matches, fields);
       const sent: Sent[] = [];
       vi.stubGlobal("fetch", async (path: string, init: { method?: string; body?: string }) => {
         if (path.split("?")[0]!.endsWith("/commands")) {

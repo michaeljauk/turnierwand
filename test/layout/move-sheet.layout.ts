@@ -249,7 +249,10 @@ describe("move sheet while the bold font is still loading", () => {
       "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))",
     );
     const after = await heights();
-    expect(after.block).not.toBe(before.block);
+    expect(
+      after.block,
+      `font swap did not change the confirm block height at ${FONT_SWAP_VIEWPORT.width}x${FONT_SWAP_VIEWPORT.height}; pick a viewport where the bold font wraps differently`,
+    ).not.toBe(before.block);
     expect(Math.abs(after.block - after.padding)).toBeLessThanOrEqual(1);
   });
 });

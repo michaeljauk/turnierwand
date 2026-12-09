@@ -23,7 +23,7 @@ const GIT_ENV = {
 };
 
 /** The caller's environment without any GIT_* variable: a GIT_DIR of the caller must not redirect the throwaway repos. */
-function cleanEnv(caller: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+function cleanEnv(caller: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(caller).filter(([key]) => !key.startsWith("GIT_")));
 }
 
@@ -32,7 +32,7 @@ let stubDir = "";
 let stubLog = "";
 
 /** The helpers that build the throwaway repos and run the hook, for the environment of one caller. */
-function createHarness(caller: NodeJS.ProcessEnv = process.env) {
+function createHarness(caller: NodeJS.ProcessEnv) {
   const env = () => ({ ...cleanEnv(caller), ...GIT_ENV });
 
   function git(cwd: string, ...args: string[]): string {
@@ -72,7 +72,7 @@ function createHarness(caller: NodeJS.ProcessEnv = process.env) {
   return { git, commit, newRepo, runHook };
 }
 
-const { git, commit, newRepo, runHook } = createHarness();
+const { git, commit, newRepo, runHook } = createHarness(process.env);
 
 beforeAll(() => {
   if (!gitAvailable) return;
@@ -161,7 +161,9 @@ describe.skipIf(!gitAvailable)("pre-push hook", () => {
   const CALLER_GIT_VARIABLES = {
     GIT_DIR: () => {
       const callerRepo = join(scratch, "caller.git");
-      execFileSync("git", ["init", "--quiet", "--bare", callerRepo], { env: cleanEnv() });
+      execFileSync("git", ["init", "--quiet", "--bare", callerRepo], {
+        env: cleanEnv(process.env),
+      });
       return callerRepo;
     },
     GIT_WORK_TREE: () => join(scratch, "caller-work-tree-that-does-not-exist"),
