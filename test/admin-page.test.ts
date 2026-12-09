@@ -3890,7 +3890,15 @@ describe("schedule step: moving a match", () => {
     // Each plan starts an hour after the tournament start, as a plan made later in the day.
     const PLAN_START = "2027-01-09T10:00";
     const timing = { matchMinutes: 10, pauseMinutes: 2 };
-    type Plan = "full" | "gaps" | "finals";
+    type Plan = "full" | "gaps" | "finals" | "shortLastSlot" | "knockout";
+    /** Teams, fields and whether two groups of four feed a final stage, per plan. */
+    const PLANS: Record<Plan, { teams: number; fields: number; finalStage: boolean }> = {
+      full: { teams: 4, fields: 1, finalStage: false },
+      gaps: { teams: 5, fields: 4, finalStage: false },
+      finals: { teams: 8, fields: 4, finalStage: true },
+      shortLastSlot: { teams: 8, fields: 3, finalStage: false },
+      knockout: { teams: 8, fields: 2, finalStage: true },
+    };
     const groupOf = (id: string, teams: number[]) => ({
       id,
       stageId: "groups",
@@ -3903,6 +3911,8 @@ describe("schedule step: moving a match", () => {
      * teams, six matches, each slot full. `gaps`: four fields, five teams, two matches per slot,
      * so two fields stay free in every slot. `finals`: two groups of four on four fields, then
      * the semifinals in one slot and the final and the third-place match in the next.
+     * `shortLastSlot`: eight teams, 28 matches on three fields, so the last slot holds one match.
+     * `knockout`: like `finals` on two fields, so every slot of the final stage is full.
      */
     async function openRealPlan(plan: Plan) {
       vi.resetModules();
@@ -3915,8 +3925,7 @@ describe("schedule step: moving a match", () => {
         if (res.status !== 200) throw new Error(`${String(cmd.type)}: ${JSON.stringify(body)}`);
         version = body.version;
       };
-      const teams = plan === "full" ? 4 : plan === "gaps" ? 5 : 8;
-      const fields = plan === "full" ? 1 : 4;
+      const { teams, fields, finalStage } = PLANS[plan];
       await admin({
         type: "setTeams",
         teams: Array.from({ length: teams }, (_, i) => team(i + 1)),
@@ -3925,26 +3934,23 @@ describe("schedule step: moving a match", () => {
         type: "setStages",
         stages: [
           { id: "groups", kind: "group", order: 1, fields, ...timing },
-          ...(plan === "finals"
-            ? [{ id: "finals", kind: "bracket", order: 2, fields, ...timing }]
-            : []),
+          ...(finalStage ? [{ id: "finals", kind: "bracket", order: 2, fields, ...timing }] : []),
         ],
       });
       await admin({
         type: "setGroups",
         stageId: "groups",
-        groups:
-          plan === "finals"
-            ? [groupOf("A", [1, 2, 3, 4]), groupOf("B", [5, 6, 7, 8])]
-            : [
-                groupOf(
-                  "A",
-                  Array.from({ length: teams }, (_, i) => i + 1),
-                ),
-              ],
+        groups: finalStage
+          ? [groupOf("A", [1, 2, 3, 4]), groupOf("B", [5, 6, 7, 8])]
+          : [
+              groupOf(
+                "A",
+                Array.from({ length: teams }, (_, i) => i + 1),
+              ),
+            ],
       });
       await admin({ type: "generateGroupSchedule", stageId: "groups", start: PLAN_START });
-      if (plan === "finals") {
+      if (finalStage) {
         await admin({
           type: "addBracket",
           stageId: "finals",
@@ -4175,6 +4181,54 @@ describe("schedule step: moving a match", () => {
         await settle();
         expect(page.sent).toHaveLength(1);
         expect(await page.places()).toEqual(moved);
+      });
+    });
+
+    describe("a plan that keeps its places, in other shapes", () => {
+      type RealPage = Awaited<ReturnType<typeof openRealPlan>>;
+      /** Every match of both stages: "Spiel N" and its place. */
+      const placesOfBoth = async (page: RealPage) =>
+        new Map([...(await page.places("groups")), ...(await page.places("finals"))]);
+
+      /** Moves, checks that the toast offers the undo, takes it, and returns the places before and after the move. */
+      async function moveAndUndo(page: RealPage, move: () => Promise<void>) {
+        const before = await placesOfBoth(page);
+        await move();
+        const moved = await placesOfBoth(page);
+        expect(undoButton(page)).toBeDefined();
+        await undoButton(page)?.fire("click");
+        await settle();
+        return { before, moved, after: await placesOfBoth(page) };
+      }
+
+      it("undoes a drag into the last slot, which holds fewer matches than there are fields", async () => {
+        const page = await openRealPlan("shortLastSlot");
+        const rowCount = (await page.places()).size;
+        const { before, moved, after } = await moveAndUndo(page, () => drag(page, 0, rowCount - 1));
+        expect(moved).not.toEqual(before);
+        expect(page.sent.map((c) => c.type)).toEqual(["reorderMatches", "reorderMatches"]);
+        expect(after).toEqual(before);
+      });
+
+      it("undoes a drag in a final stage whose slots are all full", async () => {
+        const page = await openRealPlan("knockout");
+        const groupRows = (await page.places("groups")).size;
+        const { before, moved, after } = await moveAndUndo(page, () =>
+          drag(page, groupRows, groupRows + 2),
+        );
+        expect(moved).not.toEqual(before);
+        expect(page.sent.map((c) => c.type)).toEqual(["reorderMatches", "reorderMatches"]);
+        expect(after).toEqual(before);
+      });
+
+      it("undoes a drag in a full group stage and leaves the final stage with its gaps untouched", async () => {
+        const page = await openRealPlan("finals");
+        const finalsBefore = await page.places("finals");
+        const { before, moved, after } = await moveAndUndo(page, () => drag(page, 5, 0));
+        expect(moved).not.toEqual(before);
+        expect(await page.places("finals")).toEqual(finalsBefore);
+        expect(page.sent.map((c) => c.type)).toEqual(["reorderMatches", "reorderMatches"]);
+        expect(after).toEqual(before);
       });
     });
 
