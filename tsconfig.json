@@ -22,6 +22,7 @@
     "src",
     "test",
     "vitest.config.ts",
+    "vitest.hooks.config.ts",
     "vitest.property.config.ts",
     "worker-configuration.d.ts"
   ]

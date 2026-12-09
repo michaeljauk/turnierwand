@@ -16,8 +16,9 @@
     "format:check": "oxfmt --check",
     "test": "vitest run",
     "test:property": "vitest run --config vitest.property.config.ts",
+    "test:hooks": "vitest run --config vitest.hooks.config.ts",
     "test:layout": "vitest run --config vitest.layout.config.ts",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm test:hooks",
     "prepare": "husky"
   },
   "dependencies": {
