@@ -23,7 +23,7 @@ import {
   setUpCup,
 } from "./helpers/api";
 import { adminState, helperCommand, levelKnockout, playGroups } from "./helpers/cup";
-import { FAKE_ROW_PX, FakeDocument, FakeNode } from "./helpers/fake-dom";
+import { FAKE_ROW_PX, FakeDocument, FakeNode, FakeResizeObserver } from "./helpers/fake-dom";
 import { SEED } from "./property/support";
 import type { TournamentState } from "../src/core/types";
 
@@ -321,6 +321,7 @@ async function openAdmin(options: Options, room = new StoredRoom(options)) {
     },
   });
   vi.stubGlobal("Node", FakeNode);
+  vi.stubGlobal("ResizeObserver", FakeResizeObserver);
   vi.stubGlobal("FormData", FakeFormData);
   vi.stubGlobal("location", { pathname: `/admin/t/${SLUG}`, search: `?step=${options.step}` });
   vi.stubGlobal("history", { pushState: () => {} });
@@ -2069,6 +2070,7 @@ describe("a results row against the real room behind the Worker", () => {
       },
     });
     vi.stubGlobal("Node", FakeNode);
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
     vi.stubGlobal("FormData", FakeFormData);
     vi.stubGlobal("location", { pathname: `/admin/t/${slug}`, search: "?step=results" });
     vi.stubGlobal("history", { pushState: () => {} });
@@ -2777,6 +2779,7 @@ describe("two results rows against the real room behind the Worker, in random or
       },
     });
     vi.stubGlobal("Node", FakeNode);
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
     vi.stubGlobal("FormData", FakeFormData);
     vi.stubGlobal("location", { pathname: `/admin/t/${slug}`, search: "?step=results" });
     vi.stubGlobal("history", { pushState: () => {} });
@@ -3770,6 +3773,43 @@ describe("schedule step: moving a match", () => {
       paddingIsBlock();
     });
 
+    it("scrolls the slot list back to its top for the first slot", async () => {
+      const page = await openAdmin(gaps());
+      await drag(page, 7, 0);
+      const dialog = sheet(page)!;
+      expect(picked(dialog, "slot")).toEqual(["0"]);
+      expect(dialog.find((n) => n.classes().includes("move-slot-list"))[0]?.scrollTop).toBe(0);
+    });
+
+    it("keeps the scroll padding as tall as the confirm block when the block changes size on its own", async () => {
+      const page = await openAdmin(gaps());
+      FakeResizeObserver.instances = [];
+      await drag(page, 7, 1);
+      const dialog = sheet(page)!;
+      const form = dialog.find((n) => n.tag === "form")[0]!;
+      const block = dialog.find((n) => n.classes().includes("move-confirm"))[0]!;
+      const summaryText = dialog.find((n) => n.classes().includes("move-summary"))[0]!;
+      const [observer] = FakeResizeObserver.instances;
+      expect(observer?.observed).toEqual([block]);
+      const before = block.offsetHeight;
+      // The summary wraps to more lines, as when a font loads or the screen turns.
+      summaryText.textContent = `${summaryText.textContent} ${"x".repeat(60)}`;
+      expect(block.offsetHeight).toBe(before + 61);
+      expect(form.styleProperties["scroll-padding-bottom"]).toBe(`${before}px`);
+      observer?.resize();
+      expect(form.styleProperties["scroll-padding-bottom"]).toBe(`${before + 61}px`);
+    });
+
+    it("stops watching the confirm block when the sheet closes", async () => {
+      const page = await openAdmin(gaps());
+      FakeResizeObserver.instances = [];
+      await drag(page, 7, 1);
+      const dialog = sheet(page)!;
+      expect(FakeResizeObserver.instances.map((o) => o.disconnected)).toEqual([false]);
+      await dialog.find((n) => n.tag === "button" && n.text() === "Abbrechen")[0]?.fire("click");
+      expect(FakeResizeObserver.instances.map((o) => o.disconnected)).toEqual([true]);
+    });
+
     it("does not save on Enter in a radio button, only on the Verschieben button", async () => {
       const page = await openAdmin(gaps());
       await drag(page, 7, 1);
@@ -3934,6 +3974,7 @@ describe("schedule step: moving a match", () => {
         },
       });
       vi.stubGlobal("Node", FakeNode);
+      vi.stubGlobal("ResizeObserver", FakeResizeObserver);
       vi.stubGlobal("FormData", FakeFormData);
       vi.stubGlobal("location", { pathname: `/admin/t/${slug}`, search: "?step=schedule" });
       vi.stubGlobal("history", { pushState: () => {} });
