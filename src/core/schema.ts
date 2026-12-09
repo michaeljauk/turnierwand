@@ -11,6 +11,12 @@ const id = z.string().min(1).max(64);
 const goals = z.number().int().min(0).max(99);
 const localDateTime = z.string().refine(isLocalDateTime, "expected YYYY-MM-DDTHH:MM");
 
+/** A tournament day "YYYY-MM-DD" that exists in the calendar. Checked on input, never on read. */
+export const calendarDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "expected YYYY-MM-DD")
+  .refine((date) => isLocalDateTime(`${date}T00:00`), "not a calendar date");
+
 export const settingsSchema = z.object({
   points: z.object({
     win: z.number().int().min(0).max(10),

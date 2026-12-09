@@ -6,8 +6,7 @@ import { randomId, randomToken, sha256Hex } from "./auth/crypto";
 import type { Issue } from "./core/issues";
 import type { ErrorCode } from "./errors";
 import { normalizeState } from "./core/normalize";
-import { tournamentStateSchema, tournamentStateShape } from "./core/schema";
-import { isLocalDateTime } from "./core/time";
+import { calendarDateSchema, tournamentStateSchema, tournamentStateShape } from "./core/schema";
 import type { TournamentState } from "./core/types";
 import { validateTournament } from "./core/validate";
 import {
@@ -60,7 +59,7 @@ export const createInputSchema = z.object({
   orgId: z.string().min(1).max(64),
   slug: slugSchema,
   name: z.string().min(1).max(120),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expected YYYY-MM-DD"),
+  date: calendarDateSchema,
   venue: z.string().min(1).max(120).optional(),
   settings: settingsInputSchema,
 });
@@ -70,10 +69,6 @@ export type CreateInput = z.infer<typeof createInputSchema>;
 export const copyInputSchema = createInputSchema
   .pick({ tournamentId: true, orgId: true, slug: true, date: true })
   .extend({
-    date: createInputSchema.shape.date.refine(
-      (date) => isLocalDateTime(`${date}T00:00`),
-      "not a calendar date",
-    ),
     name: z.string().trim().min(1).max(120),
     /** False: the groups of the copy start without teams. */
     teams: z.boolean(),

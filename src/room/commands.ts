@@ -10,7 +10,14 @@ import {
 import { evaluateTournament } from "../core/resolve";
 import type { Conflict, MatchSpec } from "../core/schedule";
 import { retime, scheduleGroupStage, scheduleSpecs } from "../core/schedule";
-import { groupSchema, scoreSchema, settingsSchema, stageSchema, teamSchema } from "../core/schema";
+import {
+  calendarDateSchema,
+  groupSchema,
+  scoreSchema,
+  settingsSchema,
+  stageSchema,
+  teamSchema,
+} from "../core/schema";
 import { FIELD_NOUNS } from "../../public/js/fields.js";
 import { decidingPenalties, needsWinner, penaltiesAllowed } from "../../public/js/match-rules.js";
 import { cleanTeamName } from "../../public/js/team-name.js";
@@ -204,7 +211,7 @@ export const adminCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("updateDetails"),
     expectedVersion,
     name: z.string().trim().min(1).max(120),
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expected YYYY-MM-DD"),
+    date: calendarDateSchema,
     venue: z.string().trim().min(1).max(120).nullable(),
     sponsor: sponsorSchema.nullable(),
     hideRanking: z.boolean(),
