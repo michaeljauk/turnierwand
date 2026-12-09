@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import picomatch from "picomatch";
 import { describe, expect, inject, it } from "vitest";
-import { MIGRATIONS_DIR, WRANGLER_CONFIG } from "./startup-files";
+import { escapeGlob, MIGRATIONS_DIR, startupRerunTriggers, WRANGLER_CONFIG } from "./startup-files";
 
 /**
  * `vitest --changed` (the pre-push hook) follows the module graph. The files that the config reads at
@@ -29,6 +29,7 @@ const otherFiles = [
   "node_modules/x/migrations/1.sql",
   "src/migrations/1.sql",
   `${MIGRATIONS_DIR}-old/1.sql`,
+  `src/deep/${WRANGLER_CONFIG}`,
 ];
 
 describe("vitest rerun triggers", () => {
@@ -42,5 +43,42 @@ describe("vitest rerun triggers", () => {
 
   it.each(otherFiles)("runs only the affected tests when %s changes", (file) => {
     expect(rerunsEverything(file)).toBe(false);
+  });
+});
+
+/** Project roots whose characters picomatch reads as glob syntax. */
+const specialRoots = [
+  "/Users/a/proj (copy)",
+  "/Users/a/p{1,2}j",
+  "/Users/a/+(x)",
+  "/Users/a/[x]",
+  "/Users/a/a*b",
+  "/Users/a/what?",
+  "/Users/a/!neg",
+  "/Users/a/@(x)",
+  "/Users/a/a|b",
+  "/Users/a/back\\slash",
+];
+
+describe("rerun triggers for a project root that holds glob syntax", () => {
+  describe.each(specialRoots)("root %s", (specialRoot) => {
+    const matches = picomatch(startupRerunTriggers(specialRoot), { dot: true });
+
+    it.each(startupFiles)("reruns every test when %s changes", (file) => {
+      expect(matches(`${specialRoot}/${file}`)).toBe(true);
+    });
+
+    it.each(otherFiles)("runs only the affected tests when %s changes", (file) => {
+      expect(matches(`${specialRoot}/${file}`)).toBe(false);
+    });
+  });
+
+  it("does not let a glob character in the root match another folder", () => {
+    const matches = picomatch(startupRerunTriggers("/Users/a/a*b"), { dot: true });
+    expect(matches(`/Users/a/aXb/${MIGRATIONS_DIR}/1.sql`)).toBe(false);
+  });
+
+  it("escapes a metacharacter once", () => {
+    expect(escapeGlob("/a/(b)")).toBe("/a/\\(b\\)");
   });
 });
