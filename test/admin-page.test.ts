@@ -2414,12 +2414,12 @@ describe("a results row against the real room behind the Worker", () => {
       p.notices.length = 0;
       await p.click("Rückgängig");
       const conflictFirst = answer === "409";
+      expect(await p.score()).toEqual({ home: 2, away: conflictFirst ? 1 : 2 });
+      expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(!conflictFirst);
       expect(p.sent.filter((c) => c.type === "undo").map((c) => c.entryVersion)).toEqual([
         saved,
         conflictFirst ? p.v0 + 2 : saved,
       ]);
-      expect(await p.score()).toEqual({ home: 2, away: conflictFirst ? 1 : 2 });
-      expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(!conflictFirst);
     },
   );
   /**
@@ -2488,19 +2488,19 @@ describe("a results row against the real room behind the Worker", () => {
       expect(p.shown()).toEqual([String(drawnFirst.home), String(drawnFirst.away)]);
       p.notices.length = 0;
       await p.click("Rückgängig");
-      expect(p.sent.filter((c) => c.type === "undo").map((c) => c.entryVersion)).toEqual([
-        saved,
-        saved,
-      ]);
       // The room takes back the saved 2:1 only when it is still the newest entry and nothing
       // changed the match since: no goal came and the first undo did not reach the room.
       const takesSaved = goal === 0 && !taken;
       const end = takesSaved ? { home: 0, away: 0 } : roomAfterFirst;
       expect(await p.score()).toEqual(end);
       expect(await p.status()).toBe("live");
-      expect(p.shown()).toEqual([String(end.home), String(end.away)]);
       expect(p.notices.some((n) => n.includes(CONFLICT))).toBe(!takesSaved);
+      expect(p.shown()).toEqual([String(end.home), String(end.away)]);
       if (takesSaved) expect(p.notice()).toBe("Gespeichert.");
+      expect(p.sent.filter((c) => c.type === "undo").map((c) => c.entryVersion)).toEqual([
+        saved,
+        saved,
+      ]);
       if (goal === 0) return;
       // After the conflict notice the row forgot the failed undo: the next tap takes back the
       // goal the row shows, with no second conflict.
@@ -2741,6 +2741,8 @@ describe("two results rows against the real room behind the Worker, in random or
           return { home: score?.home ?? 0, away: score?.away ?? 0 };
         });
       },
+      /** The version of the state the page drew the row with. */
+      drawnVersion: (i: Row) => Number(rowNode(i).attrs["data-version"]),
       /** The value a score input of a row shows; "" when the row has none (a match not started). */
       value: (i: Row, h: Half) => rowNode(i).find((n) => n.attrs.name === `s-${h}`)[0]?.value ?? "",
       typeInto: (i: Row, h: Half, value: string) =>
@@ -2789,9 +2791,10 @@ describe("two results rows against the real room behind the Worker, in random or
    * lets the organiser tap "Ergebnis setzen" in each row three more times. Answers each helper
    * goal that an organiser command replaced or took back in the room although the organiser did
    * not know it at the tap that sent the command: the row neither drew the goal on its half
-   * (a half counts as drawn only when its value came from a draw of the page, not from typing)
-   * nor named it in a conflict notice between the goal and that tap. A score must also have sent
-   * a value the organiser typed on that half.
+   * (a half counts as drawn only when its value came from a draw of the page, not from typing,
+   * and the row was drawn with a state that holds the goal) nor named it in a conflict notice
+   * between the goal and that tap. A score must also have sent a value the organiser typed on
+   * that half.
    */
   async function lostGoals(steps: Step[]) {
     const p = await openPair();
@@ -2803,7 +2806,8 @@ describe("two results rows against the real room behind the Worker, in random or
       { home: "drawn", away: "drawn" },
     ];
     const conflicts: { row: Row; t: number }[] = [];
-    const seen: Record<Half, number[]>[] = [
+    // When the page showed each half from a draw, and the version of the state it drew.
+    const seen: Record<Half, { at: number; version: number }[]>[] = [
       { home: [], away: [] },
       { home: [], away: [] },
     ];
@@ -2833,7 +2837,9 @@ describe("two results rows against the real room behind the Worker, in random or
       tap !== undefined &&
       goal.t < tap.t &&
       (conflicts.some((c) => c.row === goal.row && goal.t < c.t && c.t <= tap.t) ||
-        seen[goal.row]![goal.half].some((at) => at >= goal.t && at < tap.t));
+        seen[goal.row]![goal.half].some(
+          ({ at, version }) => at >= goal.t && at < tap.t && version >= goal.version,
+        ));
 
     const reach = async (i: Row) => {
       const flight = p.flightOf(i, false);
@@ -2898,14 +2904,15 @@ describe("two results rows against the real room behind the Worker, in random or
       else if (!sendsNothing) waiting[i] = p.phase(i) === "queued" ? entry : null;
       await p.settle();
     };
-    /** Marks each half whose row shows the room's value now from a draw of the page. */
-    const look = async () => {
-      const room = await p.scores();
+    /**
+     * Marks each half that the row shows from a draw of the page, with the version of the drawn
+     * state. A value equal to the room's value proves nothing: the room can come back to an
+     * older value that the row still shows.
+     */
+    const look = () => {
       for (const i of [0, 1] as Row[]) {
         for (const h of HALVES) {
-          if (origin[i]![h] === "drawn" && p.value(i, h) === String(room[i]![h])) {
-            seen[i]![h].push(t);
-          }
+          if (origin[i]![h] === "drawn") seen[i]![h].push({ at: t, version: p.drawnVersion(i) });
         }
       }
     };
@@ -2927,14 +2934,16 @@ describe("two results rows against the real room behind the Worker, in random or
       if (s.kind === "reach") await reach(s.row);
       if (s.kind === "reply") await reply(s.row, s.lost);
       if (s.kind === "drop") await drop(s.row);
+      // A typed half counts as typed also when it got the value it showed: the page may keep it
+      // over a later draw. Any other change of a value comes from a draw.
       for (const i of [0, 1] as Row[]) {
         for (const h of HALVES) {
-          if (p.value(i, h) === shownBefore[i]![h]) continue;
           const typing = s.kind === "type" && s.row === i && s.half === h;
-          origin[i]![h] = typing ? "typed" : "drawn";
+          if (typing) origin[i]![h] = "typed";
+          else if (p.value(i, h) !== shownBefore[i]![h]) origin[i]![h] = "drawn";
         }
       }
-      await look();
+      look();
     };
     const drain = async () => {
       for (let round = 0; p.pending() > 0 && round < 20; round += 1) {
@@ -3052,6 +3061,24 @@ describe("two results rows against the real room behind the Worker, in random or
     { kind: "reach", row: 1 },
   ];
 
+  /**
+   * Two helper goals are drawn (2:0). The room takes a Rückgängig of the second (1:0), and its
+   * answer gets lost. A third goal brings the room back to 2:0, the value the row still shows from
+   * its draw before the undo, and the organiser taps Rückgängig again. The row never drew the third
+   * goal.
+   */
+  const goalRestoresDrawnValue: Step[] = [
+    { kind: "goal", row: 0, half: "home" },
+    { kind: "goal", row: 0, half: "home" },
+    { kind: "live", reorder: false },
+    { kind: "tap", row: 0, label: "Rückgängig" },
+    { kind: "reach", row: 0 },
+    { kind: "reply", row: 0, lost: true },
+    { kind: "goal", row: 0, half: "home" },
+    { kind: "tap", row: 0, label: "Rückgängig" },
+    { kind: "reach", row: 0 },
+  ];
+
   it(
     "keeps every helper goal that the organiser did not see before the tap that replaced it",
     async () => {
@@ -3072,6 +3099,7 @@ describe("two results rows against the real room behind the Worker, in random or
             [firstUndoOverGoal],
             [typedValueEqualsRoom],
             [sameScoreTappedAgain],
+            [goalRestoresDrawnValue],
           ],
         },
       );
