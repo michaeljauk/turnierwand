@@ -551,6 +551,10 @@ export const de: Messages = {
         one: "Spiel {numbers} wurde geändert. Deine Eingabe dort wurde zurückgesetzt.",
         many: "Spiele {numbers} wurden geändert. Deine Eingaben dort wurden zurückgesetzt.",
       },
+      busy: {
+        sending: "Wird gespeichert …",
+        queued: "Wird gespeichert … Deine Änderung folgt.",
+      },
     },
     decisions: {
       lotsTitle: "Los",

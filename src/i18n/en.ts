@@ -564,6 +564,10 @@ export const en = {
         one: "Match {numbers} was changed. Your entry there was reset.",
         many: "Matches {numbers} were changed. Your entries there were reset.",
       },
+      busy: {
+        sending: "Saving …",
+        queued: "Saving … Your change follows.",
+      },
     },
     decisions: {
       lotsTitle: "Lots",

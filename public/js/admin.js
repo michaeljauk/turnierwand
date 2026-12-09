@@ -58,10 +58,20 @@ import { finalsFields, finalsPreview } from "./finals-form.js";
 import { logoValidity, revealInvalid, zoneOptions } from "./settings-form.js";
 import { fieldChip, qrCode } from "./views.js";
 import { overviewBack, renderOverview } from "./detail/overview.js";
-import { keepRowInput, lostInputNotice, resultKey } from "./detail/row-input.js";
+import {
+  afterInput,
+  afterSave,
+  carriedBy,
+  inputValuesOf,
+  keepRowInput,
+  lostInputNotice,
+  overAfterConflict,
+  resultKey,
+  seenVersion,
+} from "./detail/row-input.js";
 import { readHelperForm, writeHelperForm } from "./detail/helper-form.js";
-import { freshRowOf, readRowInput, writeRowInput } from "./detail/row-dom.js";
-import { createRowGuard } from "./detail/row-guard.js";
+import { freshRowOf, markTyped, overOf, readRowInput, writeRowInput } from "./detail/row-dom.js";
+import { chainAfter, createRowGuard, planSend, rowCue, startChain } from "./detail/row-guard.js";
 import {
   arrangeSettings,
   connectionLabels,
@@ -157,9 +167,9 @@ const send = createSender({
   },
   showReloaded: showLiveChange,
   showSaved: () => notice(t.common.saved, "ok"),
-  showConflict: () => {
+  showConflict: (command) => {
     draft = {};
-    render();
+    redrawKeepingRow(command.matchId);
     notice(t.errors.versionConflict);
   },
   showProblem: (body) => notice(errorText(body, errorOptions())),
@@ -1503,7 +1513,9 @@ function renderHelpers() {
 // ---------------------------------------------------------------------------------------------
 // Step: results
 
-function scoreInputs(m, key, value) {
+function scoreInputs(m, key) {
+  const values = inputValuesOf(m);
+  const onInput = (event) => markInput(m.id, event.target);
   return h(
     "span",
     { class: "score-inputs" },
@@ -1512,8 +1524,9 @@ function scoreInputs(m, key, value) {
       min: 0,
       max: 99,
       name: `${key}-home`,
-      value: value?.home ?? 0,
+      value: values[`${key}-home`],
       "aria-label": `${t.schedule.home} ${fmt(t.common.matchNumber, { n: m.number })}`,
+      onInput,
     }),
     ":",
     input({
@@ -1521,8 +1534,27 @@ function scoreInputs(m, key, value) {
       min: 0,
       max: 99,
       name: `${key}-away`,
-      value: value?.away ?? 0,
+      value: values[`${key}-away`],
       "aria-label": `${t.schedule.away} ${fmt(t.common.matchNumber, { n: m.number })}`,
+      onInput,
+    }),
+  );
+}
+
+/**
+ * The input handler of a score field: only the organiser's input makes a field typed
+ * (`afterInput`), so a redraw never turns a shown value into an entry.
+ */
+function markInput(matchId, field) {
+  const row = matchRow(matchId);
+  markTyped(
+    field,
+    afterInput({
+      value: field.value,
+      drawn: field.defaultValue,
+      over: overOf(field),
+      idle: !rowGuard.busy(matchId),
+      version: Number(row?.dataset.version),
     }),
   );
 }
@@ -1538,51 +1570,95 @@ const offersPenalties = (m) =>
 
 /**
  * Sends the commands of a results row one after the other, each after the room answered the one
- * before, and draws the result. The first refused command stops the row. The organiser may have
- * left the step while a command was on its way: then the page redraws as for a change from
- * outside, which leaves a form step alone. "Gespeichert." comes last and only if no notice about a dropped
- * entry came up meanwhile, because that notice tells the organiser more.
+ * before, and draws the result. `chain` holds what the row sent before in this run of the row
+ * guard (`startChain` for the first commands of a run). Each command goes out as `planSend`
+ * decides, so the room refuses a waiting command when another device changed the match after the
+ * state the organiser saw. A typed value that a saved command sent ends (`saveRowInput`). The
+ * first command that fails stops the row. The row keeps only what the organiser typed, because
+ * only an input event makes a value typed and every other input shows the state the page drew.
+ * The organiser may have left the step while a command was on its way: then
+ * the page redraws as for a change from outside, which leaves a form step alone. "Gespeichert."
+ * comes last and only if no notice about a dropped entry came up meanwhile, because that notice
+ * tells the organiser more. Answers the chain after the last command when the room took every
+ * command, else null.
  */
-async function sendFromRow(...commands) {
+async function sendFromRow(commands, chain) {
   const droppedBefore = droppedNotices;
+  let at = chain;
   for (const [sent, command] of commands.entries()) {
-    if (await send(command, { quiet: true })) continue;
+    const plan = planSend(at, command);
+    const body = await send(plan.command, { quiet: true, expectedVersion: plan.expectedVersion });
+    if (body) {
+      at = chainAfter(at, plan.command, body);
+      saveRowInput(command.matchId, plan.command, at.basis === body ? body : null);
+      continue;
+    }
     // An earlier command of the row was saved: the row shows that, not the entry before it.
-    if (sent > 0 && step === "results") redrawKeepingInput();
-    return;
+    if (step === "results" && sent > 0) redrawKeepingInput();
+    return null;
   }
   if (step === "results") redrawKeepingInput();
   else showLiveChange();
   if (droppedNotices === droppedBefore) notice(t.common.saved, "ok");
+  return at;
 }
 
 /**
- * Abpfiff of a results row. A score typed and not yet saved is saved first, and the match ends
- * only after the room took it. An entry that is no score sends nothing and says so.
+ * The commands of an Abpfiff in a results row. A score typed and not yet saved is saved first, and
+ * the match ends only after the room took it. An entry that is no score sends nothing and says so
+ * (null).
  */
-async function finishFromRow(match, readTyped) {
+function finishPlan(match, readTyped) {
   const plan = finishCommands({ matchId: match.id, saved: match.score, typed: readTyped() });
-  if (!plan.valid) {
-    notice(fmt(t.helper.finishNotSent, { message: t.results.scoreInvalid }));
-    return;
-  }
-  await sendFromRow(...plan.commands);
+  if (plan.valid) return plan.commands;
+  notice(fmt(t.helper.finishNotSent, { message: t.results.scoreInvalid }));
+  return null;
+}
+
+/** Marks a results row for its phase in the row guard (`rowCue`). */
+function paintRowCue(row, phase) {
+  const cue = rowCue(phase, t.results.busy);
+  if (cue.busy) row.setAttribute("aria-busy", cue.busy);
+  else row.removeAttribute("aria-busy");
+  const status = row.querySelector(".row-status");
+  // The line keeps its height when it is empty, so the rows below do not move.
+  if (status) status.textContent = cue.status ?? "";
 }
 
 /**
- * A results row waits for one answer at a time: a click while the row's command is on its way is
- * ignored. The waiting row carries aria-busy; its buttons stay in place and keep the focus.
+ * A results row waits for one answer at a time (`createRowGuard`): a click during the wait sends
+ * after the answer, or not at all when it repeats the commands on their way. The waiting row shows
+ * it; its buttons stay in place and keep the focus.
  */
 const rowGuard = createRowGuard({
-  onChange: (matchId, busy) => {
+  onChange: (matchId, phase) => {
     const row = matchRow(matchId);
-    if (busy) row?.setAttribute("aria-busy", "true");
-    else row?.removeAttribute("aria-busy");
+    if (row) paintRowCue(row, phase);
   },
 });
 
-/** The click handler of a results row button. */
-const rowAction = (matchId, action) => () => rowGuard.run(matchId, action);
+/**
+ * The click handler of a results row button. `commands` reads the row at the click, so a click
+ * during the wait sends what the row showed at that click. A click that finds the row idle starts
+ * the run with the version of the state the organiser saw in the row (`seenVersion`).
+ */
+const rowAction = (matchId, commands) => () => {
+  const planned = commands();
+  if (planned === null) return Promise.resolve("ignored");
+  const seen = seenVersionOf(matchId);
+  return rowGuard.run(matchId, planned, (list, chain) =>
+    sendFromRow(list, chain ?? startChain(seen)),
+  );
+};
+
+/** The version of the state the organiser saw in a results row (`seenVersion`). */
+function seenVersionOf(matchId) {
+  const row = matchRow(matchId);
+  const match = snap.matches.find((m) => m.id === matchId);
+  if (!row || !match) return snap.version;
+  const { over } = readRowInput(row, null);
+  return seenVersion({ over, state: inputValuesOf(match), version: snap.version });
+}
 
 function renderResults() {
   const rows = snap.matches.map((m) => {
@@ -1590,8 +1666,9 @@ function renderResults() {
       class: m.id === focusMatch ? `${m.status} focus` : m.status,
       "data-match": m.id,
       "data-key": resultKey(m),
-      "aria-busy": rowGuard.busy(m.id) ? "true" : null,
+      "data-version": snap.version,
     });
+    const status = h("span", { class: "row-status hint" });
     const ready = m.home.kind === "team" && m.away.kind === "team";
     const typedText = (key) => ({
       home: row.querySelector(`[name="${key}-home"]`).value,
@@ -1607,7 +1684,7 @@ function renderResults() {
       actions.push(
         button(
           t.helper.start,
-          rowAction(m.id, () => sendFromRow({ type: "startMatch", matchId: m.id })),
+          rowAction(m.id, () => [{ type: "startMatch", matchId: m.id }]),
           "button small",
           { disabled: !ready },
         ),
@@ -1616,7 +1693,7 @@ function renderResults() {
       actions.push(
         button(
           t.results.setScore,
-          rowAction(m.id, () => sendFromRow({ type: "setScore", matchId: m.id, score: read("s") })),
+          rowAction(m.id, () => [{ type: "setScore", matchId: m.id, score: read("s") }]),
           "button ghost small",
         ),
       );
@@ -1624,9 +1701,7 @@ function renderResults() {
         actions.push(
           button(
             t.helper.savePenalties,
-            rowAction(m.id, () =>
-              sendFromRow({ type: "setPenalties", matchId: m.id, penalties: read("p") }),
-            ),
+            rowAction(m.id, () => [{ type: "setPenalties", matchId: m.id, penalties: read("p") }]),
             "button ghost small",
           ),
         );
@@ -1635,7 +1710,7 @@ function renderResults() {
         actions.push(
           button(
             t.helper.finish,
-            rowAction(m.id, () => finishFromRow(m, readTyped)),
+            rowAction(m.id, () => finishPlan(m, readTyped)),
             "button small",
             { disabled: m.needsPenalties },
           ),
@@ -1644,7 +1719,7 @@ function renderResults() {
       actions.push(
         button(
           t.helper.undo,
-          rowAction(m.id, () => sendFromRow({ type: "undo", matchId: m.id })),
+          rowAction(m.id, () => [{ type: "undo", matchId: m.id }]),
           "button ghost small",
         ),
       );
@@ -1659,14 +1734,15 @@ function renderResults() {
       h(
         "td",
         {},
-        m.status === "scheduled" ? "" : scoreInputs(m, "s", m.score),
+        m.status === "scheduled" ? "" : scoreInputs(m, "s"),
         offersPenalties(m)
-          ? h("span", { class: "pen" }, `${t.helper.penalties} `, scoreInputs(m, "p", m.penalties))
+          ? h("span", { class: "pen" }, `${t.helper.penalties} `, scoreInputs(m, "p"))
           : null,
         m.needsPenalties ? h("small", { class: "warn", text: t.helper.finishBlocked }) : null,
       ),
-      h("td", { class: "row-buttons" }, actions),
+      h("td", { class: "row-buttons" }, actions, status),
     );
+    paintRowCue(row, rowGuard.phase(m.id));
     return row;
   });
   return h(
@@ -2181,7 +2257,11 @@ function redrawKeepingInput() {
   const reset = [];
   for (const { id, before } of held) {
     const row = matchRow(id);
-    const kept = keepRowInput({ before, fresh: row ? freshRowOf(row) : null });
+    const kept = keepRowInput({
+      before,
+      fresh: row ? freshRowOf(row) : null,
+      carried: carriedBy(rowGuard.pending(id)),
+    });
     if (row) writeRowInput(row, kept);
     if (kept.dropped) reset.push(snap.matches.find((m) => m.id === id)?.number ?? id);
   }
@@ -2192,6 +2272,46 @@ function redrawKeepingInput() {
   if (linked) {
     [...slot("step").querySelectorAll("a")].find((link) => linkId(link) === linked)?.focus();
   }
+}
+
+/**
+ * Draws the step again after the room refused a command of a results row as a conflict. The row
+ * keeps what the organiser typed, so it can be sent again; nothing of it was saved. Every other
+ * input shows the new state. The conflict notice told the organiser to check the entry, so each
+ * typed value now replaces the new state (`overAfterConflict`).
+ */
+function redrawKeepingRow(matchId) {
+  const before = step === "results" && matchId ? matchRow(matchId) : null;
+  const held = before ? readRowInput(before, document.activeElement) : null;
+  render();
+  const row = held ? matchRow(matchId) : null;
+  const match = snap.matches.find((m) => m.id === matchId);
+  if (!row || !match) return;
+  const over = overAfterConflict({
+    typed: held.typed,
+    state: inputValuesOf(match),
+    version: snap.version,
+  });
+  writeRowInput(row, { typed: held.typed, over, focus: held.focus });
+}
+
+/**
+ * After the room took a command of a results row: the typed values that the command sent end, and
+ * the others replace the room's values of a checked `answer` (`afterSave`). The row is not drawn
+ * again here; a typed value that ends shows the saved value until the next draw.
+ */
+function saveRowInput(matchId, command, answer) {
+  const row = step === "results" ? matchRow(matchId) : null;
+  if (!row) return;
+  const held = readRowInput(row, null);
+  const saved = answer?.adminSnapshot?.matches?.find((m) => m.id === matchId);
+  const kept = afterSave({
+    typed: held.typed,
+    over: held.over,
+    command,
+    answer: saved ? { values: inputValuesOf(saved), version: answer.adminSnapshot.version } : null,
+  });
+  writeRowInput(row, { ...kept, focus: null });
 }
 
 // The clock alone moves expected times and overdue hints on the overview: draw it again when one

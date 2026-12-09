@@ -73,6 +73,16 @@ describe("send a command", () => {
     expect(page.effects).toEqual(["reload", "conflict"]);
   });
 
+  it("sends a row command with the version it builds on", async () => {
+    const page = senderFor([{ status: 409, body: { version: 12, code: "versionConflict" } }], {
+      version: 12,
+      marker: "newer",
+    });
+    await page.send({ type: "setScore" }, { expectedVersion: 10 });
+    expect(page.posted).toEqual([{ type: "setScore", expectedVersion: 10 }]);
+    expect(page.effects).toEqual(["reload", "conflict"]);
+  });
+
   it("shows any other refusal as a problem without loading the state", async () => {
     const page = senderFor([{ status: 422, body: { version: 5, code: "duplicateTeamName" } }]);
     expect(await page.send({ type: "renameTeam" })).toBeNull();
