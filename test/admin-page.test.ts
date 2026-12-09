@@ -1783,6 +1783,8 @@ describe("Abpfiff of a results row with a typed score", () => {
     interface ResultRoom {
       version: () => Promise<number>;
       helperGoal: (matchId: string) => Promise<number>;
+      /** The organiser saves the stage plan again: a structure change that can move participants. */
+      restructure: () => Promise<number>;
       send: (command: Sent, expectedVersion: number) => Promise<number>;
       answer: (command: Sent) => Promise<Answer>;
     }
@@ -1813,6 +1815,20 @@ describe("Abpfiff of a results row with a typed score", () => {
         await room.send(CORRECTIONS[kind](a, 4), seen),
         await room.send(CORRECTIONS[kind](a, 5), seen),
         await room.send(CORRECTIONS[kind](b, 6), seen + 100),
+      ];
+    }
+
+    /**
+     * A structure change by the organiser after the version the page saw, then a correction with
+     * that old version, then the same correction with the version after the change.
+     */
+    async function structureSequence(room: ResultRoom, { a }: Pair, kind: Correction) {
+      const seen = await room.version();
+      const restructured = await room.restructure();
+      return [
+        restructured,
+        await room.send(CORRECTIONS[kind](a, 4), seen),
+        await room.send(CORRECTIONS[kind](a, 5), await room.version()),
       ];
     }
 
@@ -1875,6 +1891,9 @@ describe("Abpfiff of a results row with a typed score", () => {
         version: async () => room.version,
         helperGoal: async (matchId) =>
           room.apply({ type: "goal", matchId, side: "home", delta: 1 }).status,
+        restructure: async () =>
+          room.apply({ type: "setStages", stages: room.stages, expectedVersion: room.version })
+            .status,
         send: async (sent, expectedVersion) => room.apply({ ...sent, expectedVersion }).status,
         answer: async (sent) => {
           const { status, body } = room.apply(sent);
@@ -1911,6 +1930,16 @@ describe("Abpfiff of a results row with a typed score", () => {
           version: async () => (await adminState(cookie, slug)).version,
           helperGoal: async (matchId) =>
             (await helperCommand(token, { type: "goal", matchId, side: "home", delta: 1 })).status,
+          restructure: async () => {
+            const { state, version } = await adminState(cookie, slug);
+            return (
+              await command(cookie, slug, {
+                type: "setStages",
+                stages: state.stages,
+                expectedVersion: version,
+              })
+            ).status;
+          },
           send: async (sent, expectedVersion) =>
             (await command(cookie, slug, { ...sent, expectedVersion })).status,
           answer: async (sent) => {
@@ -1928,6 +1957,18 @@ describe("Abpfiff of a results row with a typed score", () => {
         const expected = await sequence(real.room, real.pair, kind);
         expect(expected).toEqual([200, 200, 409, 409]);
         expect(await sequence(testRoom(kind), { a: "m1", b: "m2" }, kind)).toEqual(expected);
+      },
+    );
+
+    it.each(["setScore", "setPenalties"] as const)(
+      "refuses %s from before a structure change, as the room does",
+      async (kind) => {
+        const real = await realRoom(kind, `${kind.toLowerCase()}-structure`);
+        const expected = await structureSequence(real.room, real.pair, kind);
+        expect(expected).toEqual([200, 409, 200]);
+        expect(await structureSequence(testRoom(kind), { a: "m1", b: "m2" }, kind)).toEqual(
+          expected,
+        );
       },
     );
 
