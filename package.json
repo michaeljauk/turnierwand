@@ -22,7 +22,7 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "@simplewebauthn/server": "14.1.0",
+    "@simplewebauthn/server": "14.2.0",
     "hono": "4.13.22",
     "zod": "4.6.7"
   },
