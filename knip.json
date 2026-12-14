@@ -1,0 +1,12 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["public/js/**/*.js", "scripts/*.{ts,mjs}"],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "public/js/**/*.{js,ts}",
+    "scripts/**/*.{ts,mjs}",
+    "test/**/*.ts"
+  ],
+  "ignore": ["public/js/**/*.d.ts"],
+  "ignoreBinaries": ["turbo"]
+}
