@@ -75,7 +75,7 @@ jobs:
   # Shared CI baseline: knip and the scans in warn mode. `boundaries` is the dependency-cruiser script
   # of PR #14 and is skipped until that script exists.
   baseline:
-    uses: ./.github/workflows/node-ci.yml
+    uses: michaeljauk/ci-baseline/.github/workflows/node-ci.yml@62559b627f54800d5e5addc9323b5033eefa253b # main
     with:
       checks: ""
       warn-checks: "knip boundaries"
