@@ -1,6 +1,6 @@
 {
   "name": "turnierwand",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Plan football tournaments: groups, placement matches, live results, public plan and TV view. Self-hosted on Cloudflare Workers.",
   "license": "AGPL-3.0-only",
