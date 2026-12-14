@@ -71,3 +71,11 @@ jobs:
       # The runner image ships Google Chrome; the test fails if it is missing or older than its minimum.
       - run: google-chrome --version
       - run: pnpm test:layout
+
+  # Shared CI baseline: knip and the scans in warn mode. `boundaries` is the dependency-cruiser script
+  # of PR #14 and is skipped until that script exists.
+  baseline:
+    uses: ./.github/workflows/node-ci.yml
+    with:
+      checks: ""
+      warn-checks: "knip boundaries"

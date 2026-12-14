@@ -58,3 +58,11 @@ Local secrets live in `.dev.vars`. Never commit `.dev.vars` or `wrangler.local.j
 - Do not add `Co-Authored-By` trailers.
 - Pull requests are squash-merged; the PR title becomes the commit message and must follow the same
   format.
+
+## Stack migration: next time you touch this repo
+
+Do these steps with your next change here. Each step is small and can go into its own PR.
+
+1. Move pnpm from 10.32.1 to 12 (`packageManager` in package.json, then `pnpm-workspace.yaml` settings).
+2. Move knip (and `boundaries`, once PR #14 is merged) from `warn-checks` to `checks` in the `baseline` job of `.github/workflows/ci.yml`
+   after two weeks in warn mode with fewer than 10 percent false positives.
