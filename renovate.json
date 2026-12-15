@@ -1,4 +1,18 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>michaeljauk/ci-baseline"]
+  "extends": ["github>michaeljauk/ci-baseline"],
+  "packageRules": [
+    {
+      "description": "@types/node follows the Node major that CI runs; move both together.",
+      "matchPackageNames": ["@types/node"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "The tv-layout job pins ubuntu-24.04 on purpose; move it by hand.",
+      "matchDatasources": ["github-runners"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
 }
